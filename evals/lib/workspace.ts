@@ -95,8 +95,16 @@ const configuration = [
  */
 export function restoreConfiguration(workspace: string): string[] {
 	const first = git(workspace, ['rev-list', '--max-parents=0', 'HEAD']).trim();
-	const changed = git(workspace, ['status', '--porcelain', '--untracked-files=all', '--no-renames'])
-		.split('\n')
+	// `-z` gives every path as it is: without it, git quotes a path with a space or an unusual
+	// character, and no rule would match it.
+	const changed = git(workspace, [
+		'status',
+		'--porcelain',
+		'-z',
+		'--untracked-files=all',
+		'--no-renames',
+	])
+		.split('\0')
 		.filter(line => line.length > 3)
 		.map(line => line.slice(3))
 		.filter(

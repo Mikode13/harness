@@ -91,7 +91,9 @@ The roles run on the models of `--profile`, the three profiles `createLLMOrchest
 explorers it sent, priced at list prices from `lib/prices.ts`; and the share of the prompt read
 from the cache. A call whose usage went unreported makes the cost unknown, not free. Each result
 keeps its tokens by model, and `evals:compare` prices both sides with the table as it is when it
-compares, so a price change never reads as a change of the harness.
+compares, so a change of a rate never reads as a change of the harness. Which calls are priced
+as long prompts is decided when a run is recorded, from the table then: after a long-prompt
+threshold is added or moved, measure the baseline again.
 
 **Whether it passed**, for a task: the hidden tests, which the agents never see and which are
 copied in only at the end, all pass; `test`, `typecheck` and `lint` pass on what the agents left;
@@ -219,9 +221,10 @@ that its reference passes every check and hidden test, that every mutant is a re
 the hidden tests and by the reference's tests, and that every seeded bug fails a hidden test and
 the clean change's tests while its own visible tests pass, as the clean change's do. An eval that fails these measures nothing. It takes minutes, since
 it runs each task's tests, types and lint, so it stays out of `pnpm test`: run it after changing
-a task, a runner, or what the orchestrator gives the evals, such as its roles' tools. The metrics'
-tests, including one that reads a real orchestrator's record over a faked SDK, take seconds and
-run in `pnpm test`, so pre-push and CI catch a change to `src/` that stops an event they count.
+a task, a runner, or what the orchestrator gives the evals, such as its roles' tools. The tests that
+run a task's own tests or git in a workspace are part of it too. The metrics' tests, including
+one that reads a real orchestrator's record over a faked SDK, take seconds and run in
+`pnpm test`, so pre-push and CI catch a change to `src/` that stops an event they count.
 
 ## Adding a task
 

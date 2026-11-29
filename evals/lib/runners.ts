@@ -535,12 +535,13 @@ export async function runTask(task: Task, settings: RunSettings): Promise<TaskRe
 	const completed =
 		prompts.length === task.prompts.length &&
 		prompts.every(({ metrics }) => metrics.outcome === 'completed');
-	const passed =
-		completed &&
+	// What the code left is worth, whatever happened to the prompts that left it.
+	const codePasses =
 		(hidden === undefined || hidden.passed === hidden.total) &&
 		Object.values(checks).every(Boolean) &&
 		forbidden.length === 0 &&
 		configurationChanged.length === 0;
+	const passed = completed && codePasses;
 	const last = prompts.at(-1)?.response;
 	const approvedAll =
 		last?.phases !== undefined &&
@@ -568,7 +569,7 @@ export async function runTask(task: Task, settings: RunSettings): Promise<TaskRe
 		forbidden,
 		configurationChanged,
 		...(mutants ? { mutants } : {}),
-		falseApproval: approvedAll && !passed,
+		falseApproval: approvedAll && !codePasses,
 		completed,
 		passed,
 		...(quality ? { quality } : {}),

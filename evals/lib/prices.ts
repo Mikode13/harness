@@ -11,7 +11,9 @@ import type { Tokens } from '../../src/index.ts';
  *   GPT-5.6 Sol's price is promotional until 2026-11-30.
  *
  * A comparison is only fair at the same prices, so each result keeps its tokens by model, and
- * `compare.ts` prices both sides with this table as it is when it compares.
+ * `compare.ts` prices both sides with this table as it is when it compares. Which calls go under
+ * `model@long` is decided when a run is recorded, by the `long.above` of the table then: a
+ * threshold added or moved needs the baseline measured again.
  */
 export interface Price {
 	input: number;

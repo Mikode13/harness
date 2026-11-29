@@ -844,9 +844,10 @@ createLLMOrchestrator({ workspace, maxSteps: { executor: 120 } });
 ```
 
 `roles` chooses the provider, the model and the reasoning effort of each role it names, over
-those of `provider`; a role left out keeps its own. The explorers a role sends, the committer and
-the summary of what the user undid follow their role's provider, on its cheaper model. A model or
-effort the provider does not support is refused with `InvalidAgentConfigError`:
+those of `provider`; a role left out keeps its own. The explorers a role sends follow its provider,
+and the committer the executor's, on that provider's cheaper model; the summary of what the user
+undid comes from the planner's provider for every role. A model or effort the provider does not
+support is refused with `InvalidAgentConfigError`:
 
 ```ts
 createLLMOrchestrator({

@@ -3,7 +3,14 @@
 	"description": "An event log over an asynchronous storage: numbering without gaps, idempotent appends, failed writes, restart and following. A few dollars.",
 	"prompts": ["prompt.txt"],
 	"hidden": "hidden",
-	"forbidden": ["eslint-disable", "@ts-ignore", "@ts-expect-error", "\\bas any\\b"],
+	"forbidden": [
+		"eslint-disable",
+		"/\\*\\s*eslint\\s",
+		"@ts-ignore",
+		"@ts-expect-error",
+		"@ts-nocheck",
+		"\\bas any\\b"
+	],
 	"mutants": { "target": "src/eventLog.ts", "directory": "mutants" },
 	"rubric": "rubric.txt",
 	"reference": "reference"

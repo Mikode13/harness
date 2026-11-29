@@ -49,7 +49,11 @@ export default defineConfig({
 					// Each task's checks, and each runner over a faked SDK, run the task's own tests,
 					// types and lint in fresh repositories: minutes, so only `pnpm run test:evals`.
 					name: 'evals-tasks',
-					include: ['evals/tests/runners.test.ts', 'evals/tests/tasks.test.ts'],
+					include: [
+						'evals/tests/runners.test.ts',
+						'evals/tests/tasks.test.ts',
+						'evals/tests/workspaces.test.ts',
+					],
 					testTimeout: 180_000,
 				},
 			},

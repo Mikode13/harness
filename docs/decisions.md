@@ -3352,8 +3352,10 @@ tags: #mikode-harness #evals #cost #quality
   sends them. The last two isolate a role, so a cheaper model in it shows its effect there.
 - **Cost comes from the run's record,** each step's tokens by agent and by model, priced at list
   prices kept in `evals/lib/prices.ts`, with the date and source of each. A result keeps its
-  tokens by model, and a comparison prices both sides with the table as it is then, so a price
-  change never reads as a change of the harness. A step whose usage went unreported makes the
+  tokens by model, and a comparison prices both sides with the table as it is then, so a change
+  of a rate never reads as a change of the harness. Which calls count as long prompts is fixed
+  when a run is recorded, by the threshold of the table then: a threshold added or moved needs
+  the baseline measured again. A step whose usage went unreported makes the
   cost unknown.
 - **Quality is graded by two judges, Claude Opus 5.5 and GPT-6 Astra, through their providers'
   SDKs,** never through the harness, so no change to the harness can change a grade, and two
@@ -3413,8 +3415,9 @@ tags: #mikode-harness #orchestration #api-design #cost
 
 **Decision:** `createLLMOrchestrator` takes `roles`, the provider, model and reasoning effort of
 each role it names, over the ones `provider` chooses. A role left out keeps its own. The explorers
-a role sends, the committer and the summary of what the user undid follow their role's provider, on
-its cheaper model, as before. The option is checked when the orchestrator is built: an unknown
+a role sends follow its provider, and the committer the executor's, on that provider's cheaper
+model, as before; the summary of what the user undid comes from the planner's provider for every
+role, since one summarizer serves them all. The option is checked when the orchestrator is built: an unknown
 role, a provider that does not exist or a role without a model and an effort is an
 `InvalidAgentConfigError`, and a model or effort its provider does not support is refused by that
 role's client, as `createLLMAgent` refuses it. `RoleModel` and `RoleModels` are public.

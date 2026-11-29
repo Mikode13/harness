@@ -337,9 +337,10 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 	 * The provider, model and reasoning effort of each role it names, over the ones `provider`
 	 * chooses: `{ reviewer: { provider: 'anthropic', model: 'opus', reasoningEffort: 'high' } }`
 	 * keeps the planner and the executor of `provider` and reviews on Opus. The explorers a role
-	 * sends, the committer and the summary of what the user undid follow their role's provider, on
-	 * its cheaper model, as they do by default. A model or effort the provider does not support is
-	 * refused when the role is built.
+	 * sends follow its provider, and the committer the executor's, on that provider's cheaper
+	 * model, as they do by default; the summary of what the user undid comes from the planner's
+	 * provider for every role. A model or effort the provider does not support is refused when
+	 * the role is built.
 	 */
 	roles?: RoleModels;
 	/**
