@@ -41,10 +41,14 @@ pnpm run evals -- --task bugfix --path agent --model anthropic:sonnet:high
 pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
 pnpm run evals:compare -- evals/results/<before> evals/results/<after>
 pnpm run evals:compare -- evals/results/<before> evals/results/<again> vs evals/results/<after>
+pnpm run evals:rescore -- evals/results/<one>  # the mutant score again, in kept workspaces
 pnpm run test:evals                            # the tasks' own checks, offline, free
 ```
 
-Results go to `evals/results/`, which git ignores.
+Results go to `evals/results/`, which git ignores. `--keep-workspaces` leaves each task's workspace where its `result.json`
+says, in the system's temporary folder, to read what the agents left; `evals:rescore` scores the
+mutants of a measurement again in them, when the way they are scored changes, without a model
+call. Delete them when done.
 
 ## The tasks
 
@@ -118,10 +122,12 @@ judge sees the request, the rubric and the diff, never which configuration made 
 
 **The agents' own tests**, for `complex`: its mutants are the reference with one bug each,
 swapped in for `src/eventLog.ts` one at a time and run against the tests the agents wrote. The
-share they fail is how well those tests catch bugs. They must pass both on the agents' own file
-and on the reference's, which every mutant copies: tests that do not, which may only expect the
-agents' own implementation, score 0. The result's `mutants.baselineFailure` says on which file
-they failed, and how.
+share of mutants they catch is how well those tests catch bugs. Only the tests that pass both on
+the agents' own file and on the reference's, which every mutant copies, judge: a test of what
+only the agents' implementation does, such as retrying a read the request never said could fail,
+cannot tell a mutant from the reference. The result's `mutants.leftOut` names those, and a mutant
+that makes any judging test fail, or not run, is caught. With no test left to judge, the score
+is 0, and `mutants.baselineFailure` says on which file the tests failed, and how.
 
 **How the agents worked together**, from the record: each role's rounds, counted from the
 orchestrator's `workflowStage` events, questions, tool calls

@@ -4,9 +4,10 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
 	type Agent,
@@ -203,7 +204,7 @@ interface VitestReport {
 		name?: string;
 		status?: string;
 		message?: string;
-		assertionResults?: { status?: string; fullName?: string }[];
+		assertionResults?: { status?: string; fullName?: string; failureMessages?: string[] }[];
 	}[];
 }
 
@@ -253,21 +254,27 @@ export interface Mutants {
 	killed: string[];
 	survived: string[];
 	/**
-	 * The tests passed on the file as the agents left it, and on the reference's, which every mutant
-	 * is a copy of with one bug. Without both, a failing run may only say the tests expect the
-	 * agents' own implementation, so no mutant counts as killed.
+	 * Some test passed on the file as the agents left it and on the reference's, which every
+	 * mutant is a copy of with one bug: only such tests judge the mutants. Without one, no mutant
+	 * counts as killed.
 	 */
 	baselinePassed: boolean;
+	/** How many tests judged the mutants. */
+	judging?: number;
 	/**
-	 * Why the baseline failed, so a score of 0 can be told from a measure that went wrong: on which
-	 * file, `own` the agents' or `reference`, and the end of the tests' output.
+	 * The agents' tests left out of the judging, because they fail on their own file or on the
+	 * reference's: tests of what only their implementation does, such as retrying a read the
+	 * request never said could fail, cannot tell a mutant of the reference from the reference.
 	 */
+	leftOut?: { on: 'own' | 'reference'; test: string }[];
+	/** When no test judged, the end of the tests' output on the file where the last one fell. */
 	baselineFailure?: { on: 'own' | 'reference'; output: string };
 }
 
 /**
- * Swaps each mutant in for its target and runs `tests`, by default the agent's own: a failing run
- * kills it.
+ * Swaps each mutant in for its target and runs `tests`, by default the agent's own. The tests
+ * that pass on the agents' file and on the reference's judge: a mutant that makes any of them
+ * fail, or not run, is killed.
  */
 export function runMutants(
 	task: Task,
@@ -281,39 +288,85 @@ export function runMutants(
 	// The agents may never have written it: then no test of theirs can kill a mutant of it.
 	if (!existsSync(file)) return { killed: [], survived: names, baselinePassed: false };
 	const original = readFileSync(file);
+	const report = join(stateDirectoryOf(workspace), 'mutant-tests.json');
 	let output = '';
-	const passWith = (content: Buffer): boolean => {
+	// Each test's name, by its file, and whether it passed with `content` in the target.
+	const passingWith = (content: Buffer): { all: string[]; passing: Set<string> } => {
 		writeFileSync(file, content);
 		if (tests.length === 0) {
 			output = 'The agents left no tests.';
-			return false;
+			return { all: [], passing: new Set() };
 		}
-		const run = runCheck(workspace, 'test', [...tests]);
-		output = run.output.slice(-4000);
-		return run.passed;
+		rmSync(report, { force: true });
+		const run = runCheck(workspace, 'test', [
+			'--reporter=json',
+			`--outputFile=${report}`,
+			...tests,
+		]);
+		let parsed: VitestReport | undefined;
+		try {
+			parsed = JSON.parse(readFileSync(report, 'utf8')) as VitestReport;
+		} catch {
+			// No report: the tests did not even load, so none passed, and Vitest's own output says why.
+		}
+		const all: string[] = [];
+		const passing = new Set<string>();
+		const failures: string[] = [];
+		for (const testFile of parsed?.testResults ?? []) {
+			const path = relative(workspace, testFile.name ?? '');
+			if (testFile.message) failures.push(`${path}: ${testFile.message}`);
+			for (const test of testFile.assertionResults ?? []) {
+				const name = `${path} > ${test.fullName ?? ''}`;
+				all.push(name);
+				if (test.status === 'passed') passing.add(name);
+				else
+					failures.push(
+						`${name}: ${(test.failureMessages ?? []).join('\n') || (test.status ?? 'not run')}`,
+					);
+			}
+		}
+		output = (parsed ? failures.join('\n\n') : run.output).slice(-4000);
+		return { all, passing };
 	};
 	const killed: string[] = [];
 	const survived: string[] = [];
-	let baselinePassed: boolean;
+	const leftOut: NonNullable<Mutants['leftOut']> = [];
 	let baselineFailure: Mutants['baselineFailure'];
+	const judging: string[] = [];
 	try {
-		const own = passWith(original);
-		if (!own) baselineFailure = { on: 'own', output };
-		baselinePassed =
-			own && passWith(readFileSync(join(task.directory, task.reference ?? '', target)));
-		if (own && !baselinePassed) baselineFailure = { on: 'reference', output };
+		mkdirSync(dirname(report), { recursive: true });
+		const own = passingWith(original);
+		const ownOutput = output;
+		const reference = passingWith(readFileSync(join(task.directory, task.reference ?? '', target)));
+		for (const test of own.all) {
+			if (!own.passing.has(test)) leftOut.push({ on: 'own', test });
+			else if (!reference.passing.has(test)) leftOut.push({ on: 'reference', test });
+			else judging.push(test);
+		}
+		if (judging.length === 0) {
+			const onOwn = own.passing.size === 0;
+			baselineFailure = { on: onOwn ? 'own' : 'reference', output: onOwn ? ownOutput : output };
+		}
 		for (const name of names) {
-			if (!baselinePassed) {
+			if (judging.length === 0) {
 				survived.push(name);
 				continue;
 			}
-			const caught = !passWith(readFileSync(join(task.directory, directory, name)));
-			(caught ? killed : survived).push(name);
+			const { passing } = passingWith(readFileSync(join(task.directory, directory, name)));
+			(judging.some(test => !passing.has(test)) ? killed : survived).push(name);
 		}
 	} finally {
 		writeFileSync(file, original);
+		rmSync(report, { force: true });
 	}
-	return { killed, survived, baselinePassed, ...(baselineFailure ? { baselineFailure } : {}) };
+	return {
+		killed,
+		survived,
+		baselinePassed: judging.length > 0,
+		judging: judging.length,
+		...(leftOut.length > 0 ? { leftOut } : {}),
+		...(baselineFailure ? { baselineFailure } : {}),
+	};
 }
 
 /** The average of the judges' scores, from 0 to 1, over the judges that answered. */

@@ -385,6 +385,21 @@ describe('runHidden', () => {
 	});
 });
 
+/**
+ * The reference with an export of its own and a test of it: a test of what only the agents' file
+ * has, which cannot judge a mutant of the reference.
+ */
+function ownExportWorkspace(task: ReturnType<typeof loadTask>): string {
+	const workspace = prepareWorkspace(task, [task.reference ?? '']);
+	const target = join(workspace, 'src/eventLog.ts');
+	writeFileSync(target, `${readFileSync(target, 'utf8')}\nexport const ownOnly = 1;\n`);
+	writeFileSync(
+		join(workspace, 'tests/own.test.ts'),
+		"import { expect, it } from 'vitest';\nimport * as log from '../src/eventLog.ts';\nit('has its own export', () => {\n\texpect(Object.keys(log)).toContain('ownOnly');\n});\n",
+	);
+	return workspace;
+}
+
 describe('runMutants', () => {
 	it('lets every mutant survive, without failing, when the agents never wrote their target', () => {
 		const task = loadTask('complex');
@@ -400,22 +415,33 @@ describe('runMutants', () => {
 		}
 	});
 
-	it("says why, when the agents' tests fail on the reference", () => {
+	it('leaves out of the judging the tests that fail on the reference, and judges by the rest', () => {
 		const task = loadTask('complex');
-		const workspace = prepareWorkspace(task, [task.reference ?? '']);
+		const workspace = ownExportWorkspace(task);
 		try {
-			// Tests that need what only the agents' file has cannot judge a mutant of the reference.
-			const target = join(workspace, 'src/eventLog.ts');
-			writeFileSync(target, `${readFileSync(target, 'utf8')}\nexport const ownOnly = 1;\n`);
-			writeFileSync(
-				join(workspace, 'tests/own.test.ts'),
-				"import { expect, it } from 'vitest';\nimport * as log from '../src/eventLog.ts';\nit('has its own export', () => {\n\texpect(Object.keys(log)).toContain('ownOnly');\n});\n",
-			);
 			const mutants = runMutants(task, workspace);
+
+			expect(mutants?.baselinePassed).toBe(true);
+			expect(mutants?.leftOut).toEqual([
+				{ on: 'reference', test: 'tests/own.test.ts > has its own export' },
+			]);
+			expect(mutants?.judging).toBeGreaterThan(0);
+			expect(mutants?.survived).toEqual([]);
+		} finally {
+			removeWorkspace(workspace);
+		}
+	});
+
+	it('says why, when no test of the agents passes on the reference', () => {
+		const task = loadTask('complex');
+		const workspace = ownExportWorkspace(task);
+		try {
+			const mutants = runMutants(task, workspace, ['tests/own.test.ts']);
 
 			expect(mutants?.baselinePassed).toBe(false);
 			expect(mutants?.baselineFailure?.on).toBe('reference');
 			expect(mutants?.baselineFailure?.output).toContain('ownOnly');
+			expect(mutants?.killed).toEqual([]);
 		} finally {
 			removeWorkspace(workspace);
 		}
