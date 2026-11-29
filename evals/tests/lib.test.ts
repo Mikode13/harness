@@ -14,7 +14,7 @@ import {
 import { itemsOf, planCoverage, rubricScore } from '../lib/judge.ts';
 import { metricsOf } from '../lib/metrics.ts';
 import { loadRouterCases, problemsOf, type RouterCases } from '../lib/router.ts';
-import { costOf } from '../lib/prices.ts';
+import { costOf, costOfKey, priceKey } from '../lib/prices.ts';
 import { rolesFromArguments, type TaskResult } from '../lib/runners.ts';
 import { loadTask } from '../lib/tasks.ts';
 import {
@@ -146,6 +146,21 @@ describe('metricsOf', () => {
 });
 
 describe('costOf', () => {
+	it.each([
+		[270_000, 'gpt-6.2-sol', 0.5436],
+		[270_001, 'gpt-6.2-sol@long', 1.086704],
+	] as const)('prices GPT-6.2 Sol with %i uncached input tokens', (inputTokens, key, expected) => {
+		const usage = {
+			inputTokens,
+			readCacheTokens: 1000,
+			writtenCacheTokens: 1000,
+			outputTokens: 100,
+		};
+		expect(priceKey('gpt-6.2-sol', usage)).toBe(key);
+		expect(costOf('gpt-6.2-sol', usage)).toBeCloseTo(expected, 9);
+		expect(costOfKey(key, usage)).toBeCloseTo(expected, 9);
+	});
+
 	it("prices Haiku's long prompts at its higher rates", () => {
 		const long = {
 			inputTokens: 150_000,

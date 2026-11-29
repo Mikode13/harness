@@ -444,6 +444,7 @@ const compactionThresholds: Record<ClaudeLLMModel | OpenAIModel, number> = {
 	fable: 450_000,
 	sonnet: 450_000,
 	haiku: 125_000,
+	'gpt-6.2-sol': 450_000,
 	'gpt-6-astra': 450_000,
 	'gpt-5.6-sol': 450_000,
 	'gpt-5.6-terra': 450_000,

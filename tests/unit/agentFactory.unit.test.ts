@@ -317,12 +317,14 @@ describe('provider model and reasoning catalogs', () => {
 		expect(isLLMReasoningEffortOf('anthropic', 'not-an-effort')).toBe(false);
 	});
 
-	// Both paths take the same names, so one role table serves both. A model or an effort added
-	// to one path only has to change this test on purpose.
 	it.each(agentProviders)(
-		'holds the same names on both paths for %s, but Codex ultra',
+		'keeps the shared catalog and the path-specific options for %s',
 		provider => {
-			expect([...llmModels[provider]].sort()).toEqual([...agentModels[provider]].sort());
+			const expectedModels = [
+				...agentModels[provider],
+				...(provider === 'openai' ? ['gpt-6.2-sol'] : []),
+			];
+			expect([...llmModels[provider]].sort()).toEqual(expectedModels.sort());
 			expect([...llmReasoningEfforts[provider]].sort()).toEqual(
 				agentReasoningEfforts[provider].filter(effort => effort !== 'ultra').sort(),
 			);
@@ -553,6 +555,7 @@ describe('createLLMAgent', () => {
 		['anthropic', 'sonnet', 450_000],
 		['anthropic', 'haiku', 125_000],
 		['openai', 'gpt-5.6-terra', 450_000],
+		['openai', 'gpt-6.2-sol', 450_000],
 		['openai', 'gpt-5.6-luna', 125_000],
 	] as const)(
 		'has the provider compact a %s %s agent at its threshold by default',
