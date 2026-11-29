@@ -720,6 +720,8 @@ export async function runReview(task: Task, settings: RunSettings): Promise<Revi
 				},
 			);
 			answer = response.response;
+			// The run's end, as a recording agent would write it: the case's metrics read its outcome there.
+			recorder.take({ version: 1, type: 'end', outcome: 'completed', response });
 		} catch (error) {
 			recorder.take({
 				version: 1,

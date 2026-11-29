@@ -211,6 +211,9 @@ describe('runReview', () => {
 		]);
 		expect(result.recall).toBe(0);
 		expect(result.falseAlarms).toBe(0);
+		// Every case was answered: the reviewer finished them all.
+		expect(result.completed).toBe(true);
+		expect(result.cases.map(each => each.metrics.outcome)).toEqual(Array(4).fill('completed'));
 	});
 
 	it('counts a rejection of a bug as found when no judge grades it', async () => {
