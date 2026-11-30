@@ -263,7 +263,8 @@ function perRole<T extends number | undefined>(
 			`${name} must be a number or an object of ${unit} per role, such as ${example}`,
 		);
 	}
-	const unknown = Object.keys(value).filter(role => !(role in defaults));
+	// Own keys only: `in` would take an inherited name, such as `toString`, for a role.
+	const unknown = Object.keys(value).filter(role => !Object.hasOwn(defaults, role));
 	if (unknown.length > 0) {
 		throw new InvalidAgentConfigError(
 			`${name} names roles that do not exist: ${unknown.join(', ')}; expected planner, executor or reviewer`,
