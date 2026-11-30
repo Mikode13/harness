@@ -161,6 +161,20 @@ describe('costOf', () => {
 		expect(costOfKey(key, usage)).toBeCloseTo(expected, 9);
 	});
 
+	it.each([
+		[270_000, 'gpt-6-luna', (270_000 * 0.1 + 1000 * 0.01 + 1000 * 0.125 + 100 * 0.5) / 1e6],
+		[270_001, 'gpt-6-luna@long', (270_001 * 0.2 + 1000 * 0.02 + 1000 * 0.25 + 100 * 0.75) / 1e6],
+	] as const)('prices GPT-6 Luna with %i uncached input tokens', (inputTokens, key, expected) => {
+		const usage = {
+			inputTokens,
+			readCacheTokens: 1000,
+			writtenCacheTokens: 1000,
+			outputTokens: 100,
+		};
+		expect(priceKey('gpt-6-luna', usage)).toBe(key);
+		expect(costOf('gpt-6-luna', usage)).toBeCloseTo(expected, 9);
+	});
+
 	it("prices Haiku's long prompts at its higher rates", () => {
 		const long = {
 			inputTokens: 150_000,

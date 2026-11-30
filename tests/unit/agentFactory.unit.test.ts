@@ -322,7 +322,7 @@ describe('provider model and reasoning catalogs', () => {
 		provider => {
 			const expectedModels = [
 				...agentModels[provider],
-				...(provider === 'openai' ? ['gpt-6.2-sol'] : []),
+				...(provider === 'openai' ? ['gpt-6.2-sol', 'gpt-6-luna'] : []),
 			];
 			expect([...llmModels[provider]].sort()).toEqual(expectedModels.sort());
 			expect([...llmReasoningEfforts[provider]].sort()).toEqual(
@@ -557,6 +557,7 @@ describe('createLLMAgent', () => {
 		['openai', 'gpt-5.6-terra', 450_000],
 		['openai', 'gpt-6.2-sol', 450_000],
 		['openai', 'gpt-5.6-luna', 125_000],
+		['openai', 'gpt-6-luna', 125_000],
 	] as const)(
 		'has the provider compact a %s %s agent at its threshold by default',
 		async (provider, model, threshold) => {
