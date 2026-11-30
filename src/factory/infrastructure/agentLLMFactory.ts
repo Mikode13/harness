@@ -537,6 +537,31 @@ function llmClientFor(
 	}
 }
 
+/**
+ * The roles of `createLLMOrchestrator` without a provider: GPT-6.2 Sol plans, GPT-6 Luna executes
+ * and Claude Sonnet 5.5 reviews. The Agent SDKs run neither OpenAI model, so the SDK orchestrator
+ * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost a third
+ * of the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) or less on every task, and kept its
+ * quality once the roles were told to fix the defect a failing check points at; GPT-6 Luna in
+ * place of GPT-5.6 Luna changed neither the quality nor, but on `complex`, the cost.
+ */
+const llmDefaultRoles = {
+	planner: { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'high' },
+	executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'xhigh' },
+	reviewer: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' },
+} as const satisfies Record<'planner' | 'executor' | 'reviewer', Role>;
+
+/**
+ * The roles of `createLLMOrchestrator` for `provider`, or its own default mix without one.
+ *
+ * @throws {InvalidAgentConfigError} for an unknown provider.
+ */
+export function llmOrchestratorRolesFor(
+	provider: AgentProvider | undefined,
+): Record<'planner' | 'executor' | 'reviewer', Role> {
+	return provider === undefined ? llmDefaultRoles : orchestratorRolesFor(provider);
+}
+
 /** The provider's cheap model, for the summary of what was undone. */
 function summarizerFor(provider: AgentProvider, logger: ILogger): LLMClient {
 	return provider === 'anthropic'
@@ -1081,7 +1106,7 @@ export async function createLLMOrchestrator({
 	if (autoCommit && !canCommit) {
 		throw new InvalidAgentConfigError('autoCommit is not supported on Windows yet');
 	}
-	const roles = withRoleModels(orchestratorRolesFor(provider), roleModels);
+	const roles = withRoleModels(llmOrchestratorRolesFor(provider), roleModels);
 	const agentsOf = roleAgents(agents);
 	const steps = perRole('maxSteps', maxSteps, defaultRoleSteps, {
 		unit: 'steps',

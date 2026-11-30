@@ -3477,3 +3477,26 @@ adds nothing that neither the request nor the checks need.
 
 **Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
 other tasks say whether it costs anything elsewhere.
+
+## The model-API orchestrator has a cheaper default mix of its own
+
+tags: #mikode-harness #orchestration #cost
+
+**Decision:** `createLLMOrchestrator` without a provider plans on GPT-6.2 Sol at `high`, executes on
+GPT-6 Luna at `xhigh` and reviews on Claude Sonnet 5.5 at `high`. `createOrchestrator` keeps its
+mix, GPT-5.6 Sol, GPT-5.6 Luna and Opus, since the Agent SDKs run neither GPT-6 model. A provider
+still runs every role on that provider's models, as before.
+
+**Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol planning
+and Sonnet reviewing cost a third of the earlier mix or less on every task. `strict-lint` failed
+with them until the roles were told to fix the defect a failing check points at, after which it
+passed three runs of three at the baseline's quality. GPT-6 Luna in place of GPT-5.6 Luna halved
+`complex` and changed neither the quality nor the cost of the other tasks; it costs half as much
+per token, so it was taken on that and on the maintainer's choice, not on a measured saving.
+
+**Consequences:**
+
+- A `feat`: the default of `createLLMOrchestrator` changes. A consumer that wants the earlier mix
+  passes it in `roles`.
+- The whole mix, with the rule, was not measured as one on every task; the next full measurement,
+  with the router's changes, is its baseline.

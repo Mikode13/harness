@@ -201,6 +201,9 @@ reviewer workflow, changes nothing else in the snippet above.
 `createOrchestrator({ provider: 'anthropic' })` runs every role on one provider, for
 example when the other one is out of quota. On Anthropic, Claude Opus 5.5 plans and reviews
 and Claude Haiku 5.5 executes at `xhigh`, as `gpt-5.6-sol` and `gpt-5.6-luna` do on OpenAI.
+`createLLMOrchestrator` without a provider has a mix of its own, which the Agent SDKs cannot run:
+`gpt-6.2-sol` plans at `high`, `gpt-6-luna` executes at `xhigh` and Claude Sonnet 5.5 reviews at
+`high`.
 
 The optional `agent` field on an event identifies the orchestrator role that produced
 it (`planner`, `executor`, or `reviewer`). The optional `summary` on a `tool` event

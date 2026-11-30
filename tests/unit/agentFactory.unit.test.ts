@@ -964,17 +964,18 @@ describe('createLLMOrchestrator', () => {
 			}),
 		).resolves.toMatchObject({ response: finishedPlan });
 
+		// Its own default mix: GPT-6.2 Sol plans, GPT-6 Luna executes and Sonnet reviews.
 		const [planner, executor] = requestsOf(openAICreate);
 		expect(planner).toMatchObject({
-			model: 'gpt-5.6-sol',
+			model: 'gpt-6.2-sol',
 			reasoning: { effort: 'high', summary: 'concise' },
 		});
 		expect(executor).toMatchObject({
-			model: 'gpt-5.6-luna',
+			model: 'gpt-6-luna',
 			reasoning: { effort: 'xhigh', summary: 'concise' },
 		});
 		expect(claudeCreate).toHaveBeenCalledWith(
-			expect.objectContaining({ model: 'claude-opus-5-5', output_config: { effort: 'high' } }),
+			expect.objectContaining({ model: 'claude-sonnet-5-5', output_config: { effort: 'high' } }),
 			{ signal },
 		);
 		expect(Codex).not.toHaveBeenCalled();
