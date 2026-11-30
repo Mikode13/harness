@@ -20,6 +20,16 @@ describe('providersOf', () => {
 		expect(providersOf({ profile: 'default', path: 'workflow' })).toEqual(['anthropic', 'openai']);
 		expect(providersOf({ profile: 'openai', path: 'workflow' })).toEqual(['openai']);
 		expect(providersOf({ profile: 'default', path: 'agent' })).toEqual(['openai']);
+		expect(providersOf({ profile: 'openai', path: 'workflow' }, ['opus', 'astra'])).toEqual([
+			'openai',
+		]);
+	});
+
+	it('names the provider of a judge asked for on the model APIs', () => {
+		expect(providersOf({ profile: 'openai', path: 'workflow' }, ['opus-api'])).toEqual([
+			'anthropic',
+			'openai',
+		]);
 	});
 });
 

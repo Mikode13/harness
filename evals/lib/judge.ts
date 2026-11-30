@@ -1,5 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import Anthropic from '@anthropic-ai/sdk';
 import { Codex } from '@openai/codex-sdk';
+import OpenAI from 'openai';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +79,34 @@ export const judges = {
 			});
 			return (await thread.run(prompt)).finalResponse;
 		}),
+	// The same judges on the model APIs, billed to the API keys, for when a subscription is not
+	// at hand. Only asked for by name, never by default.
+	'opus-api': async (prompt: string): Promise<string> => {
+		const message = await new Anthropic().messages.create({
+			model: 'claude-opus-5-5',
+			max_tokens: 16_000,
+			messages: [{ role: 'user', content: prompt }],
+		});
+		return message.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('');
+	},
+	'astra-api': async (prompt: string): Promise<string> => {
+		const response = await new OpenAI().responses.create({
+			model: 'gpt-6-astra',
+			input: prompt,
+			reasoning: { effort: 'medium' },
+		});
+		return response.output_text;
+	},
 } as const satisfies Record<string, (prompt: string) => Promise<string>>;
+
+/** The judges a measurement asks unless told otherwise: those on the subscriptions. */
+export const defaultJudges = ['opus', 'astra'] as const satisfies readonly (keyof typeof judges)[];
+
+/** The judges billed to an API key, and whose. */
+export const apiJudgeKeys: Partial<Record<keyof typeof judges, 'anthropic' | 'openai'>> = {
+	'opus-api': 'anthropic',
+	'astra-api': 'openai',
+};
 
 export type JudgeName = keyof typeof judges;
 
@@ -123,7 +152,8 @@ async function askAll<Verdict>(
 	);
 }
 
-const allJudges = Object.keys(judges) as JudgeName[];
+// The API judges grade only when named: by default, the subscriptions' alone.
+const allJudges: readonly JudgeName[] = defaultJudges;
 
 const scores = z.strictObject({
 	items: z.array(

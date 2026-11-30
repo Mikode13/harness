@@ -22,7 +22,7 @@ import { removeWorkspace } from './lib/workspace.ts';
 
 const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile default|anthropic|openai]
                   [--path workflow|agent] [--model provider:model:effort]
-                  [--role role=provider:model:effort]... [--judges opus,astra|none]
+                  [--role role=provider:model:effort]... [--judges opus,astra|opus-api,astra-api|none]
                   [--pause-minutes <n>] [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
@@ -32,7 +32,8 @@ every role, and that agent, on one model; --role puts one role on its own, after
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
 the roles need are set and accepted; --skip-preflight leaves that out. The roles need the API keys
 of their providers, ANTHROPIC_API_KEY and OPENAI_API_KEY. The judges run on the subscriptions the
-claude and codex command lines are logged into, never on those keys. Tasks: ${taskNames().join(', ')}.`;
+claude and codex command lines are logged into, never on those keys, unless --judges names
+opus-api or astra-api, the same judges billed to the keys. Tasks: ${taskNames().join(', ')}.`;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const given = process.argv.slice(2);
@@ -93,7 +94,9 @@ for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
 if (!values['skip-preflight']) {
-	const problems = await problemsWith(providersOf({ profile, path, ...(roles ? { roles } : {}) }));
+	const problems = await problemsWith(
+		providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
+	);
 	if (problems.length > 0) fail(`Nothing was run:\n- ${problems.join('\n- ')}`);
 }
 

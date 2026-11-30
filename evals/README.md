@@ -23,13 +23,14 @@ export ANTHROPIC_API_KEY OPENAI_API_KEY
 The runner uses these keys for the roles' API requests. The judges never use them: they run on the
 subscriptions the `claude` and `codex` command lines are logged into, so log both in once
 (`claude`, then `codex login`). Grading then spends the subscriptions' usage, not API credits;
-`--judges opus` or `--judges none` leaves out a judge whose subscription has run out. The runner
+`--judges opus` or `--judges none` leaves out a judge whose subscription has run out, and
+`--judges opus-api,astra-api` grades with the same judges on the model APIs, billed to the keys. The runner
 does not load a repository `.env`
 or include the exported keys in agent prompts. Keep credentials outside the task fixtures:
 each fixture is copied into the workspace the agent uses. The offline suite
 (`pnpm run test:evals`) needs no keys.
 
-Before anything is paid for, the runner lists the models of every provider the chosen roles call,
+Before anything is paid for, the runner lists the models of every provider the chosen roles, and any judge on the model APIs, call,
 which costs nothing, and stops with the reason when a key is missing or refused. It
 names the key by its last four characters, so a key the shell still holds from before shows
 there. `--skip-preflight` leaves the check out.

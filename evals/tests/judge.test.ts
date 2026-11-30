@@ -1,7 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { Codex } from '@openai/codex-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { judges } from '../lib/judge.ts';
+import { defaultJudges, judges } from '../lib/judge.ts';
 
 // The agent SDKs are faked: the judges reach no provider here.
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }));
@@ -35,6 +35,11 @@ describe('the judges', () => {
 		expect(options?.env).not.toHaveProperty('ANTHROPIC_API_KEY');
 		expect(options?.env).not.toHaveProperty('OPENAI_API_KEY');
 		expect(options?.env?.PATH).toBe(process.env.PATH);
+	});
+
+	it('grades on subscriptions alone by default, and on the model APIs only by name', () => {
+		expect(defaultJudges).toEqual(['opus', 'astra']);
+		expect(Object.keys(judges)).toEqual(['opus', 'astra', 'opus-api', 'astra-api']);
 	});
 
 	it('fails when Opus gives no answer', async () => {
