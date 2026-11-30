@@ -543,8 +543,8 @@ function llmClientFor(
 /**
  * The roles of `createLLMOrchestrator` without a provider: GPT-6.2 Sol plans, GPT-6 Luna executes
  * and Claude Sonnet 5.5 reviews. The Agent SDKs run neither OpenAI model, so the SDK orchestrator
- * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost a third
- * of the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) or less on every task, and kept its
+ * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost 41% to
+ * 70% less than the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) on every task, and kept its
  * quality once the roles were told to fix the defect a failing check points at; GPT-6 Luna in
  * place of GPT-5.6 Luna changed neither the quality nor, but on `complex`, the cost.
  */

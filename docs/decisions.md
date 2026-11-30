@@ -3485,7 +3485,7 @@ mix, GPT-5.6 Sol, GPT-5.6 Luna and Opus, since the Agent SDKs run neither GPT-6 
 still runs every role on that provider's models, as before.
 
 **Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol
-planning and Sonnet reviewing cost a third of the earlier mix or less on every task, and kept its
+planning and Sonnet reviewing cost 41% to 70% less than the earlier mix on every task, and kept its
 quality once the roles fixed the defect a failing check points at; GPT-6 Luna, at half the price
 per token, saved on `complex` alone, and was taken on its price and the maintainer's choice. The
 measurements are in [learnings](learnings.md#the-evals-on-gpt-62-sol-sonnet-and-gpt-6-luna-2026-11-30).

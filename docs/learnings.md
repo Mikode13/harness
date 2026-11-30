@@ -809,8 +809,8 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
 
 ### A cheaper planner kept a defect the task's tension let it keep
 
-- **What happened:** with GPT-6.2 Sol planning and Sonnet reviewing, every task cost a third of
-  the baseline or less, and `strict-lint` passed none of its runs.
+- **What happened:** with GPT-6.2 Sol planning and Sonnet reviewing, every task cost 41% to 70%
+  less than the baseline, and `strict-lint` passed none of its runs.
 - **Evidence:**
   - Every task was cheaper past the spread: `strict-lint` $0.49 to $0.15, `session` $0.60 to
     $0.24, `complex` $0.81 to $0.48, `bugfix` $0.13 to $0.05, at the same quality on the others.
