@@ -3358,7 +3358,8 @@ tags: #mikode-harness #evals #cost #quality
   the baseline measured again. A step whose usage went unreported makes the
   cost unknown.
 - **Quality is graded by two judges, Claude Opus 5.5 and GPT-6 Astra, through their providers'
-  SDKs,** never through the harness, so no change to the harness can change a grade, and two
+  agent SDKs,** the Claude Agent SDK and the Codex SDK, on the maintainer's subscriptions and not on
+  API credits, with no tools and in an empty folder, and never through the harness, so no change to the harness can change a grade, and two
   families show a judge that favors its own kind of answer as a disagreement. Each sees the
   request, a rubric and the diff, never the configuration.
 - **A task passes** when its hidden tests, its `test`, `typecheck` and `lint`, and its forbidden

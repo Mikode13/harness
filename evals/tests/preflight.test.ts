@@ -16,17 +16,10 @@ vi.mock('@anthropic-ai/sdk', async importOriginal => ({
 const listing = (answer: () => Promise<unknown>) => ({ models: { list: vi.fn(answer) } });
 
 describe('providersOf', () => {
-	it("names the roles' providers and the judges'", () => {
-		expect(providersOf({ profile: 'default', path: 'workflow' }, ['opus', 'astra'])).toEqual([
-			'anthropic',
-			'openai',
-		]);
-		expect(providersOf({ profile: 'openai', path: 'workflow' }, [])).toEqual(['openai']);
-		expect(providersOf({ profile: 'default', path: 'agent' }, [])).toEqual(['openai']);
-		expect(providersOf({ profile: 'openai', path: 'workflow' }, ['opus'])).toEqual([
-			'anthropic',
-			'openai',
-		]);
+	it("names the roles' providers, never the judges', which run on subscriptions", () => {
+		expect(providersOf({ profile: 'default', path: 'workflow' })).toEqual(['anthropic', 'openai']);
+		expect(providersOf({ profile: 'openai', path: 'workflow' })).toEqual(['openai']);
+		expect(providersOf({ profile: 'default', path: 'agent' })).toEqual(['openai']);
 	});
 });
 

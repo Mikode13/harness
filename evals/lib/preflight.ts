@@ -1,23 +1,20 @@
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
-import type { JudgeName } from './judge.ts';
 import { type Path, rolesOf, type RunSettings } from './runners.ts';
 
 type Provider = 'anthropic' | 'openai';
 
-const judgeProviders: Record<JudgeName, Provider> = { opus: 'anthropic', astra: 'openai' };
 const keyNames: Record<Provider, string> = {
 	anthropic: 'ANTHROPIC_API_KEY',
 	openai: 'OPENAI_API_KEY',
 };
 
 /**
- * The providers a measurement calls: those of the roles it runs, or of the one agent of the
- * `agent` path, and those of its judges.
+ * The providers whose API keys a measurement spends: those of the roles it runs, or of the one
+ * agent of the `agent` path. The judges are not among them: they run on subscriptions.
  */
 export function providersOf(
 	settings: Pick<RunSettings, 'profile' | 'roles'> & { path: Path },
-	judges: readonly JudgeName[],
 ): Provider[] {
 	const roles = rolesOf(settings);
 	const used = new Set<Provider>(
@@ -25,7 +22,6 @@ export function providersOf(
 			? [roles.executor.provider]
 			: Object.values(roles).map(role => role.provider),
 	);
-	for (const judge of judges) used.add(judgeProviders[judge]);
 	return [...used].sort();
 }
 

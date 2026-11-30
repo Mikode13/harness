@@ -1,29 +1,82 @@
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import { Codex } from '@openai/codex-sdk';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 
+// The API keys the runs need, left out of the judges' environment, so each provider's command line
+// signs in with the account the maintainer logged it into, on his subscription, not on API credits.
+const apiKeys = new Set([
+	'ANTHROPIC_API_KEY',
+	'ANTHROPIC_AUTH_TOKEN',
+	'OPENAI_API_KEY',
+	'CODEX_API_KEY',
+]);
+
+function subscriptionEnvironment(): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(process.env).flatMap(([name, value]) =>
+			value === undefined || apiKeys.has(name) ? [] : [[name, value]],
+		),
+	);
+}
+
+/** Runs `ask` in an empty folder of its own, which the judge has no reason to read. */
+async function inEmptyFolder<T>(ask: (folder: string) => Promise<T>): Promise<T> {
+	const folder = mkdtempSync(join(tmpdir(), 'eval-judge-'));
+	try {
+		return await ask(folder);
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
+	}
+}
+
 /**
- * The judges grade quality from outside the harness: each calls its provider's SDK directly, so
- * no change to the harness can change how a result is graded. Two families, so a result one of
- * them favors because it is its own kind of answer shows as a disagreement.
+ * The judges grade quality from outside the harness: each calls its provider's own agent SDK
+ * directly, never the harness, its tools or its prompts, so no change to the harness can change how
+ * a result is graded. They answer from the prompt alone, with no tools and in an empty folder, on
+ * the subscription each command line is logged into. Two families, so a result one of them favors
+ * because it is its own kind of answer shows as a disagreement.
  */
 export const judges = {
-	opus: async (prompt: string): Promise<string> => {
-		const message = await new Anthropic().messages.create({
-			model: 'claude-opus-5-5',
-			max_tokens: 16_000,
-			messages: [{ role: 'user', content: prompt }],
-		});
-		return message.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('');
-	},
-	astra: async (prompt: string): Promise<string> => {
-		const response = await new OpenAI().responses.create({
-			model: 'gpt-6-astra',
-			input: prompt,
-			reasoning: { effort: 'medium' },
-		});
-		return response.output_text;
-	},
+	opus: (prompt: string): Promise<string> =>
+		inEmptyFolder(async folder => {
+			let answer: string | undefined;
+			for await (const message of query({
+				prompt,
+				options: {
+					model: 'claude-opus-5-5',
+					tools: [],
+					maxTurns: 1,
+					cwd: folder,
+					settingSources: [],
+					env: subscriptionEnvironment(),
+				},
+			})) {
+				if (message.type !== 'result') continue;
+				if (message.subtype !== 'success') {
+					throw new Error(`Opus gave no answer: ${message.subtype}`);
+				}
+				answer = message.result;
+			}
+			if (answer === undefined) throw new Error('Opus ended without a result');
+			return answer;
+		}),
+	astra: (prompt: string): Promise<string> =>
+		inEmptyFolder(async folder => {
+			const thread = new Codex({ env: subscriptionEnvironment() }).startThread({
+				model: 'gpt-6-astra',
+				modelReasoningEffort: 'medium',
+				sandboxMode: 'read-only',
+				approvalPolicy: 'never',
+				networkAccessEnabled: false,
+				webSearchMode: 'disabled',
+				workingDirectory: folder,
+				skipGitRepoCheck: true,
+			});
+			return (await thread.run(prompt)).finalResponse;
+		}),
 } as const satisfies Record<string, (prompt: string) => Promise<string>>;
 
 export type JudgeName = keyof typeof judges;

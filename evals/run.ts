@@ -30,8 +30,9 @@ evals/results/<time>-<profile>-<path>/. --path agent carries a whole task out wi
 the executor's model instead of the workflow, and skips the plan and review tasks. --model puts
 every role, and that agent, on one model; --role puts one role on its own, after --model.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
-the roles and the judges need are set and accepted; --skip-preflight leaves that out.
-Needs ANTHROPIC_API_KEY and OPENAI_API_KEY. Tasks: ${taskNames().join(', ')}.`;
+the roles need are set and accepted; --skip-preflight leaves that out. The roles need the API keys
+of their providers, ANTHROPIC_API_KEY and OPENAI_API_KEY. The judges run on the subscriptions the
+claude and codex command lines are logged into, never on those keys. Tasks: ${taskNames().join(', ')}.`;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const given = process.argv.slice(2);
@@ -92,9 +93,7 @@ for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
 if (!values['skip-preflight']) {
-	const problems = await problemsWith(
-		providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
-	);
+	const problems = await problemsWith(providersOf({ profile, path, ...(roles ? { roles } : {}) }));
 	if (problems.length > 0) fail(`Nothing was run:\n- ${problems.join('\n- ')}`);
 }
 
