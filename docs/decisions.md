@@ -3443,3 +3443,30 @@ possible. Choosing a cheaper model per role is also what #185 measures.
   orchestrator without `roles` is built as before.
 - A snapshot restored with other `roles` goes on with them, as one restored with another
   `provider` does: the conversations carry no model.
+
+## A failing check that points at a defect is fixed by fixing the defect
+
+tags: #mikode-harness #orchestration #prompts
+
+**Decision:** the phased planner, executor and reviewer are told that a failing check, type or
+lint rule that points at a real defect is fixed by fixing that defect. Marking it as intended,
+wrapping or casting it so the check no longer sees it, or a test that asserts the defect, only
+silences the check. When the fix changes what the code does, the planner plans it and says so in
+the plan's summary; the reviewer looks for a check silenced instead of fixed.
+
+**Context:** on the evals' `strict-lint`, GPT-6.2 Sol as the planner passed none of nine runs, with
+Opus or Sonnet reviewing. Every run failed the same hidden test: `writeReport` resolved before the
+write it starts. The judges found the promise discarded with `void`, or wrapped so the rule no
+longer saw it, and a new test that asserted resolving before the write; every reviewer approved
+it. GPT-5.6 Sol's plans named the missing wait. The request asks both to keep what the code does
+and to silence no rule, so a planner could read it either way.
+
+**Alternatives considered:**
+
+- **Rewording the task.** Not chosen: the tension is one real requests have, and the eval is meant
+  to find a planner that keeps a defect to keep the behaviour.
+- **Naming the task's own case among the examples.** Not chosen: the eval would then measure the
+  hint, not the rule.
+
+**Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
+other tasks say whether it costs anything elsewhere.
