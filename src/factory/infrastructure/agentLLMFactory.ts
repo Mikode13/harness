@@ -164,7 +164,8 @@ export interface CreateLLMAgentOptions {
 	 * The tokens of context at which the provider compacts it on its side: it replaces every turn
 	 * before that call with its own summary, which only its model reads back. The conversation
 	 * keeps every original turn. Defaults to the model's threshold: 450,000 for Claude Opus,
-	 * Fable and Sonnet and GPT astra, sol and terra, and 125,000 for Claude Haiku and GPT luna.
+	 * Fable and Sonnet and GPT astra, sol and terra, 250,000 for `gpt-6.2-sol`, below the 272,000
+	 * tokens of prompt past which it costs more, and 125,000 for Claude Haiku and GPT luna.
 	 * `false` turns compaction off. Either way, a context that no longer fits the model is
 	 * compacted once, and the call tried again. At least 50,000 on Anthropic.
 	 */
