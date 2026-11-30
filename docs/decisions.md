@@ -3468,5 +3468,12 @@ and to silence no rule, so a planner could read it either way.
 - **Naming the task's own case among the examples.** Not chosen: the eval would then measure the
   hint, not the rule.
 
+The rule separates a defect, where the code does something wrong when it runs, from code that runs
+right with types that do not say so. Its first wording counted "a value used as a type it may not
+have" as a defect: `strict-lint` then passed its three runs, but each one added errors, guards and
+tests the request did not ask for, and its quality fell to between 0.35 and 0.6, from between 0.6
+and 0.75. Such code gets its types stated and narrowed so that it does what it did, and a plan
+adds nothing that neither the request nor the checks need.
+
 **Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
 other tasks say whether it costs anything elsewhere.
