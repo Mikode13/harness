@@ -445,6 +445,8 @@ const compactionThresholds: Record<ClaudeLLMModel | OpenAIModel, number> = {
 	sonnet: 450_000,
 	haiku: 125_000,
 	'gpt-6.2-sol': 450_000,
+	// As GPT-5.6 Luna's, so an executor moved to it compacts as before and the two compare.
+	'gpt-6-luna': 125_000,
 	'gpt-6-astra': 450_000,
 	'gpt-5.6-sol': 450_000,
 	'gpt-5.6-terra': 450_000,
