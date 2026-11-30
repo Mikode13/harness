@@ -3490,6 +3490,10 @@ quality once the roles fixed the defect a failing check points at; GPT-6 Luna, a
 per token, saved on `complex` alone, and was taken on its price and the maintainer's choice. The
 measurements are in [learnings](learnings.md#the-evals-on-gpt-62-sol-sonnet-and-gpt-6-luna-2026-11-30).
 
+On the model APIs, GPT-6 Luna also takes GPT-5.6 Luna's other places: `createLLMAgent`'s default
+model on OpenAI, the explorers an OpenAI role sends, the committer of an OpenAI executor and the
+summary of what was undone. They were measured on GPT-5.6 Luna, and cost under $0.03 a run.
+
 **Consequences:**
 
 - A `feat`: the default of `createLLMOrchestrator` changes. A consumer that wants the earlier mix

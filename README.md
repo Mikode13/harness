@@ -797,7 +797,7 @@ run.
 With `workspace`, the agent's system prompt is followed by the roots and how to name a file
 in them. After the user undoes runs, the agent's next run starts from its conversation as it
 was then, with a note on what was undone and why. By default that note carries a summary
-from the provider's cheap model, Claude Haiku or `gpt-5.6-luna`, billed with the run;
+from the provider's cheap model, Claude Haiku or `gpt-6-luna`, billed with the run;
 `summarizeUndone: false` keeps to the undone prompts. A run that changed a file names its
 run in `AgentResponse.runId`. Progress reports each change as a unified `diff` on the tool's
 `completed` event.
@@ -820,7 +820,7 @@ model APIs:
 - the planner and the reviewer read, with a `showChanges` tool that gives the current task's
   changes as far as each may read them, and an `explore` tool that sends up to 4 read-only
   explorers at once, one per question, on the role's provider's cheaper model at `medium`:
-  Claude Haiku 5.5, or `gpt-5.6-luna`. Each starts from its question alone and reports where
+  Claude Haiku 5.5, or `gpt-6-luna`. Each starts from its question alone and reports where
   the answer is, the files and line ranges, as a librarian says where a book is; the role
   then reads those ranges itself, with `readFiles`, instead of searching the repository. They
   work in the background, as the agents of `agentAsTool` do, and each report reaches the role

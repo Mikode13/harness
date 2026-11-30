@@ -87,7 +87,7 @@ export interface RunSettings {
 }
 
 // The explorers the roles send, on their provider's cheap model, as `createLLMOrchestrator` builds them.
-const explorerModels = { anthropic: 'haiku', openai: 'gpt-5.6-luna' } as const;
+const explorerModels = { anthropic: 'haiku', openai: 'gpt-6-luna' } as const;
 
 type RoleName = 'planner' | 'executor' | 'reviewer';
 const roleNames: readonly RoleName[] = ['planner', 'executor', 'reviewer'];

@@ -543,7 +543,7 @@ describe('createLLMAgent', () => {
 		expect(response.response).toBe('hi');
 		expect(create).toHaveBeenCalledWith(
 			expect.objectContaining({
-				model: 'gpt-5.6-luna',
+				model: 'gpt-6-luna',
 				instructions: 'Be brief.',
 				reasoning: { effort: 'high', summary: 'concise' },
 			}),
@@ -1892,7 +1892,7 @@ describe('createFileTools, and createLLMAgent over a workspace', () => {
 			expect(summaries).toHaveLength(summarizeUndone ? 1 : 0);
 			if (summarizeUndone) {
 				expect(JSON.parse(summaries[0] ?? '{}')).toMatchObject({
-					model: 'gpt-5.6-luna',
+					model: 'gpt-6-luna',
 					reasoning: { effort: 'high' },
 				});
 			}

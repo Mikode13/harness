@@ -128,7 +128,7 @@ export function isLLMReasoningEffortOf<Provider extends AgentProvider>(
 
 export interface CreateLLMAgentOptions {
 	/**
-	 * Defaults to `'sonnet'` on Anthropic and `'gpt-5.6-luna'` on OpenAI. The provider's client
+	 * Defaults to `'sonnet'` on Anthropic and `'gpt-6-luna'` on OpenAI. The provider's client
 	 * rejects a model it does not support.
 	 */
 	model?: AgentModel;
@@ -151,7 +151,7 @@ export interface CreateLLMAgentOptions {
 	workspace?: WorkspaceOptions;
 	/**
 	 * With `workspace`, a summary of what was undone, from the provider's cheap model, in place
-	 * of the undone prompts. That is Claude Haiku 5.5 or `gpt-5.6-luna`, at high effort, and the
+	 * of the undone prompts. That is Claude Haiku 5.5 or `gpt-6-luna`, at high effort, and the
 	 * call is billed with the run's tokens. Defaults to `true`.
 	 */
 	summarizeUndone?: boolean;
@@ -435,7 +435,7 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 
 const defaultLLMAgentModels = {
 	anthropic: 'sonnet',
-	openai: 'gpt-5.6-luna',
+	openai: 'gpt-6-luna',
 } as const satisfies Record<AgentProvider, AgentModel>;
 
 // The tokens of context at which each model compacts by default, the small ones sooner. The
@@ -570,7 +570,7 @@ function summarizerFor(provider: AgentProvider, logger: ILogger): LLMClient {
 	return provider === 'anthropic'
 		? new ClaudeLLMClient({ model: 'haiku', reasoningEffort: 'high', systemPrompt: '', logger })
 		: new OpenAILLMClient({
-				model: 'gpt-5.6-luna',
+				model: 'gpt-6-luna',
 				reasoningEffort: 'high',
 				systemPrompt: '',
 				logger,
@@ -1012,7 +1012,7 @@ const exploring =
 // Each provider's cheaper model, which only finds and reads.
 const explorerRoles = {
 	anthropic: { model: 'haiku', reasoningEffort: 'medium' },
-	openai: { model: 'gpt-5.6-luna', reasoningEffort: 'medium' },
+	openai: { model: 'gpt-6-luna', reasoningEffort: 'medium' },
 } as const satisfies Record<AgentProvider, { model: AgentModel; reasoningEffort: ReasoningEffort }>;
 
 const explorerSteps = 30;
