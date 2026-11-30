@@ -798,3 +798,38 @@ of #183, which already kept only the three roles, the session and the `completed
   delegated specialists, and the run read that literally; #183 followed the product's comment
   on #136, that the MVP needs only the snapshot of a completed run. A requirement that
   is in a comment or in the product's documents reaches the run only through its prompt.
+
+## The evals on GPT-6.2 Sol, Sonnet and GPT-6 Luna (2026-11-30)
+
+The maintainer measured cheaper models for the roles of `createLLMOrchestrator` against the
+baseline of 2026-11-28 (`evals/results/2026-11-28T13-54-31-823Z-default-workflow`): GPT-5.6 Sol
+planning, GPT-5.6 Luna executing and Opus reviewing, three runs of each task, $9.43 in all. It
+led to [the model-API orchestrator's own default mix](decisions.md#the-model-api-orchestrator-has-a-cheaper-default-mix-of-its-own)
+and to [fixing the defect a failing check points at](decisions.md#a-failing-check-that-points-at-a-defect-is-fixed-by-fixing-the-defect).
+
+### A cheaper planner kept a defect the task's tension let it keep
+
+- **What happened:** with GPT-6.2 Sol planning and Sonnet reviewing, every task cost a third of
+  the baseline or less, and `strict-lint` passed none of its runs.
+- **Evidence:**
+  - Every task was cheaper past the spread: `strict-lint` $0.49 to $0.15, `session` $0.60 to
+    $0.24, `complex` $0.81 to $0.48, `bugfix` $0.13 to $0.05, at the same quality on the others.
+  - `strict-lint` failed one hidden test in all nine runs with GPT-6.2 Sol planning, whether Opus
+    or Sonnet reviewed: `writeReport` resolved before the write it starts. The judges found the
+    promise discarded with `void`, or wrapped so the rule no longer saw it, and a new test that
+    asserted the defect; every reviewer approved it. With GPT-5.6 Sol planning and Sonnet
+    reviewing, two runs of three passed, and the third stopped on repeated tool calls.
+  - The request asks both to keep what the code does and to silence no rule.
+- **What changed:** the roles are told to fix the defect a failing check points at. Its first
+  wording, which counted a value used as a type it may not have as a defect, passed three runs
+  of three, at a quality of 0.35 to 0.6 against the baseline's 0.6 to 0.75: each run added errors,
+  guards and tests the request did not ask for. Worded for defects that run wrong, with types
+  stated and narrowed otherwise, it passed three of three at 0.65 to 0.75, for $0.14 a run.
+
+### GPT-6 Luna executing saved on the longest task only
+
+- **What happened:** in place of GPT-5.6 Luna, with the same planner and reviewer, it halved
+  `complex`, $0.48 to $0.24 and 810 s to 503 s per accepted solution, and left the other tasks'
+  cost and quality where they were; the comparison's verdict was inconclusive.
+- **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
+  the maintainer's choice.

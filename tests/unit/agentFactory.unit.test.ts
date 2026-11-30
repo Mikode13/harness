@@ -555,7 +555,7 @@ describe('createLLMAgent', () => {
 		['anthropic', 'sonnet', 450_000],
 		['anthropic', 'haiku', 125_000],
 		['openai', 'gpt-5.6-terra', 450_000],
-		['openai', 'gpt-6.2-sol', 450_000],
+		['openai', 'gpt-6.2-sol', 250_000],
 		['openai', 'gpt-5.6-luna', 125_000],
 		['openai', 'gpt-6-luna', 125_000],
 	] as const)(
@@ -1466,8 +1466,9 @@ describe('createLLMOrchestrator', () => {
 		).run('ship it', { signal });
 
 		const [planner, executor] = requestsOf(openAICreate);
+		// The default planner, GPT-6.2 Sol, compacts below its long-prompt price.
 		expect(planner).toMatchObject({
-			context_management: [{ type: 'compaction', compact_threshold: 450_000 }],
+			context_management: [{ type: 'compaction', compact_threshold: 250_000 }],
 		});
 		expect(executor).toMatchObject({
 			context_management: [{ type: 'compaction', compact_threshold: 200_000 }],

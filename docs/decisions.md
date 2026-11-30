@@ -3454,12 +3454,11 @@ wrapping or casting it so the check no longer sees it, or a test that asserts th
 silences the check. When the fix changes what the code does, the planner plans it and says so in
 the plan's summary; the reviewer looks for a check silenced instead of fixed.
 
-**Context:** on the evals' `strict-lint`, GPT-6.2 Sol as the planner passed none of nine runs, with
-Opus or Sonnet reviewing. Every run failed the same hidden test: `writeReport` resolved before the
-write it starts. The judges found the promise discarded with `void`, or wrapped so the rule no
-longer saw it, and a new test that asserted resolving before the write; every reviewer approved
-it. GPT-5.6 Sol's plans named the missing wait. The request asks both to keep what the code does
-and to silence no rule, so a planner could read it either way.
+**Context:** on the evals' `strict-lint`, GPT-6.2 Sol as the planner kept the defect a failing
+rule pointed at, silenced the rule and had a test assert the defect, in every run, and every
+reviewer approved it; GPT-5.6 Sol's plans named the fix. The request asks both to keep what the
+code does and to silence no rule, so a planner could read it either way. The measurements, and
+those of the rule's two wordings, are in [learnings](learnings.md#a-cheaper-planner-kept-a-defect-the-tasks-tension-let-it-keep).
 
 **Alternatives considered:**
 
@@ -3469,11 +3468,9 @@ and to silence no rule, so a planner could read it either way.
   hint, not the rule.
 
 The rule separates a defect, where the code does something wrong when it runs, from code that runs
-right with types that do not say so. Its first wording counted "a value used as a type it may not
-have" as a defect: `strict-lint` then passed its three runs, but each one added errors, guards and
-tests the request did not ask for, and its quality fell to between 0.35 and 0.6, from between 0.6
-and 0.75. Such code gets its types stated and narrowed so that it does what it did, and a plan
-adds nothing that neither the request nor the checks need.
+right with types that do not say so, which gets its types stated and narrowed so that it does
+what it did; a plan adds nothing that neither the request nor the checks need. Its first wording
+did not, and the runs added behaviour the request did not ask for.
 
 **Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
 other tasks say whether it costs anything elsewhere.
@@ -3487,12 +3484,11 @@ GPT-6 Luna at `xhigh` and reviews on Claude Sonnet 5.5 at `high`. `createOrchest
 mix, GPT-5.6 Sol, GPT-5.6 Luna and Opus, since the Agent SDKs run neither GPT-6 model. A provider
 still runs every role on that provider's models, as before.
 
-**Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol planning
-and Sonnet reviewing cost a third of the earlier mix or less on every task. `strict-lint` failed
-with them until the roles were told to fix the defect a failing check points at, after which it
-passed three runs of three at the baseline's quality. GPT-6 Luna in place of GPT-5.6 Luna halved
-`complex` and changed neither the quality nor the cost of the other tasks; it costs half as much
-per token, so it was taken on that and on the maintainer's choice, not on a measured saving.
+**Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol
+planning and Sonnet reviewing cost a third of the earlier mix or less on every task, and kept its
+quality once the roles fixed the defect a failing check points at; GPT-6 Luna, at half the price
+per token, saved on `complex` alone, and was taken on its price and the maintainer's choice. The
+measurements are in [learnings](learnings.md#the-evals-on-gpt-62-sol-sonnet-and-gpt-6-luna-2026-11-30).
 
 **Consequences:**
 

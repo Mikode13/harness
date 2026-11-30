@@ -444,7 +444,9 @@ const compactionThresholds: Record<ClaudeLLMModel | OpenAIModel, number> = {
 	fable: 450_000,
 	sonnet: 450_000,
 	haiku: 125_000,
-	'gpt-6.2-sol': 450_000,
+	// Below its long-prompt price, 2 times the input and 1.5 times the output past 272,000 tokens
+	// of prompt, with room for the call that passes it.
+	'gpt-6.2-sol': 250_000,
 	// As GPT-5.6 Luna's, so an executor moved to it compacts as before and the two compare.
 	'gpt-6-luna': 125_000,
 	'gpt-6-astra': 450_000,
