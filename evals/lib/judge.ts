@@ -42,7 +42,7 @@ async function inEmptyFolder<T>(ask: (folder: string) => Promise<T>): Promise<T>
  * because it is its own kind of answer shows as a disagreement.
  */
 export const judges = {
-	opus: (prompt: string): Promise<string> =>
+	'opus-sdk': (prompt: string): Promise<string> =>
 		inEmptyFolder(async folder => {
 			let answer: string | undefined;
 			for await (const message of query({
@@ -65,7 +65,7 @@ export const judges = {
 			if (answer === undefined) throw new Error('Opus ended without a result');
 			return answer;
 		}),
-	astra: (prompt: string): Promise<string> =>
+	'astra-sdk': (prompt: string): Promise<string> =>
 		inEmptyFolder(async folder => {
 			const thread = new Codex({ env: subscriptionEnvironment() }).startThread({
 				model: 'gpt-6-astra',
@@ -81,7 +81,7 @@ export const judges = {
 		}),
 	// The same judges on the model APIs, billed to the API keys, for when a subscription is not
 	// at hand. Only asked for by name, never by default.
-	'opus-api': async (prompt: string): Promise<string> => {
+	'opus-llm': async (prompt: string): Promise<string> => {
 		const message = await new Anthropic().messages.create({
 			model: 'claude-opus-5-5',
 			max_tokens: 16_000,
@@ -89,7 +89,7 @@ export const judges = {
 		});
 		return message.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('');
 	},
-	'astra-api': async (prompt: string): Promise<string> => {
+	'astra-llm': async (prompt: string): Promise<string> => {
 		const response = await new OpenAI().responses.create({
 			model: 'gpt-6-astra',
 			input: prompt,
@@ -100,12 +100,15 @@ export const judges = {
 } as const satisfies Record<string, (prompt: string) => Promise<string>>;
 
 /** The judges a measurement asks unless told otherwise: those on the subscriptions. */
-export const defaultJudges = ['opus', 'astra'] as const satisfies readonly (keyof typeof judges)[];
+export const defaultJudges = [
+	'opus-sdk',
+	'astra-sdk',
+] as const satisfies readonly (keyof typeof judges)[];
 
 /** The judges billed to an API key, and whose. */
-export const apiJudgeKeys: Partial<Record<keyof typeof judges, 'anthropic' | 'openai'>> = {
-	'opus-api': 'anthropic',
-	'astra-api': 'openai',
+export const llmJudgeKeys: Partial<Record<keyof typeof judges, 'anthropic' | 'openai'>> = {
+	'opus-llm': 'anthropic',
+	'astra-llm': 'openai',
 };
 
 export type JudgeName = keyof typeof judges;

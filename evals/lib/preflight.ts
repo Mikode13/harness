@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
-import { apiJudgeKeys, type JudgeName } from './judge.ts';
+import { llmJudgeKeys, type JudgeName } from './judge.ts';
 import { type Path, rolesOf, type RunSettings } from './runners.ts';
 
 type Provider = 'anthropic' | 'openai';
@@ -26,7 +26,7 @@ export function providersOf(
 			: Object.values(roles).map(role => role.provider),
 	);
 	for (const judge of judges) {
-		const provider = apiJudgeKeys[judge];
+		const provider = llmJudgeKeys[judge];
 		if (provider !== undefined) used.add(provider);
 	}
 	return [...used].sort();

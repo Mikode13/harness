@@ -22,7 +22,7 @@ import { removeWorkspace } from './lib/workspace.ts';
 
 const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile default|anthropic|openai]
                   [--path workflow|agent] [--model provider:model:effort]
-                  [--role role=provider:model:effort]... [--judges opus,astra|opus-api,astra-api|none]
+                  [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
                   [--pause-minutes <n>] [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
@@ -33,7 +33,7 @@ Before it starts, it lists each provider's models, which costs nothing, to check
 the roles need are set and accepted; --skip-preflight leaves that out. The roles need the API keys
 of their providers, ANTHROPIC_API_KEY and OPENAI_API_KEY. The judges run on the subscriptions the
 claude and codex command lines are logged into, never on those keys, unless --judges names
-opus-api or astra-api, the same judges billed to the keys. Tasks: ${taskNames().join(', ')}.`;
+opus-llm or astra-llm, the same judges on the model APIs, billed to the keys. Tasks: ${taskNames().join(', ')}.`;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const given = process.argv.slice(2);
@@ -46,7 +46,7 @@ const { values } = parseArgs({
 		path: { type: 'string', default: 'workflow' },
 		model: { type: 'string' },
 		role: { type: 'string', multiple: true },
-		judges: { type: 'string', default: 'opus,astra' },
+		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },

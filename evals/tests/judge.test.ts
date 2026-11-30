@@ -29,7 +29,7 @@ describe('the judges', () => {
 			})() as unknown as ReturnType<typeof query>,
 		);
 
-		expect(await judges.opus('grade it')).toBe('{"items":[]}');
+		expect(await judges['opus-sdk']('grade it')).toBe('{"items":[]}');
 		const { options } = vi.mocked(query).mock.calls[0]?.[0] ?? {};
 		expect(options).toMatchObject({ model: 'claude-opus-5-5', tools: [], settingSources: [] });
 		expect(options?.env).not.toHaveProperty('ANTHROPIC_API_KEY');
@@ -38,8 +38,8 @@ describe('the judges', () => {
 	});
 
 	it('grades on subscriptions alone by default, and on the model APIs only by name', () => {
-		expect(defaultJudges).toEqual(['opus', 'astra']);
-		expect(Object.keys(judges)).toEqual(['opus', 'astra', 'opus-api', 'astra-api']);
+		expect(defaultJudges).toEqual(['opus-sdk', 'astra-sdk']);
+		expect(Object.keys(judges)).toEqual(['opus-sdk', 'astra-sdk', 'opus-llm', 'astra-llm']);
 	});
 
 	it('fails when Opus gives no answer', async () => {
@@ -50,7 +50,9 @@ describe('the judges', () => {
 			})() as unknown as ReturnType<typeof query>,
 		);
 
-		await expect(judges.opus('grade it')).rejects.toThrow('Opus gave no answer: error_max_turns');
+		await expect(judges['opus-sdk']('grade it')).rejects.toThrow(
+			'Opus gave no answer: error_max_turns',
+		);
 	});
 
 	it('asks Astra through the Codex SDK, read-only, offline and with none of the API keys', async () => {
@@ -60,7 +62,7 @@ describe('the judges', () => {
 			return { startThread } as unknown as Codex;
 		});
 
-		expect(await judges.astra('grade it')).toBe('{"items":[]}');
+		expect(await judges['astra-sdk']('grade it')).toBe('{"items":[]}');
 		const env = (vi.mocked(Codex).mock.calls[0]?.[0] as { env: Record<string, string> }).env;
 		expect(env).not.toHaveProperty('OPENAI_API_KEY');
 		expect(env).not.toHaveProperty('CODEX_API_KEY');

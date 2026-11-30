@@ -23,8 +23,8 @@ export ANTHROPIC_API_KEY OPENAI_API_KEY
 The runner uses these keys for the roles' API requests. The judges never use them: they run on the
 subscriptions the `claude` and `codex` command lines are logged into, so log both in once
 (`claude`, then `codex login`). Grading then spends the subscriptions' usage, not API credits;
-`--judges opus` or `--judges none` leaves out a judge whose subscription has run out, and
-`--judges opus-api,astra-api` grades with the same judges on the model APIs, billed to the keys. The runner
+`--judges opus-sdk` or `--judges none` leaves out a judge whose subscription has run out, and
+`--judges opus-llm,astra-llm` grades with the same judges on the model APIs, billed to the keys. The runner
 does not load a repository `.env`
 or include the exported keys in agent prompts. Keep credentials outside the task fixtures:
 each fixture is copied into the workspace the agent uses. The offline suite
