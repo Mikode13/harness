@@ -3443,3 +3443,38 @@ possible. Choosing a cheaper model per role is also what #185 measures.
   orchestrator without `roles` is built as before.
 - A snapshot restored with other `roles` goes on with them, as one restored with another
   `provider` does: the conversations carry no model.
+
+## A later review sends the reviewer only what it does not have
+
+tags: #mikode-harness #orchestration #cost
+
+**Decision:** the reviewer of `PhasedOrchestrator` keeps its conversation through a run, so a
+later review leaves out what that conversation already holds. The request and the plan are sent
+with the run's first review and again only once the plan changed, after a replan. A phase that
+went back to the executor after a review comes back to the reviewer with the changes since that
+review read its diff, not the phase's whole diff again; `showChanges` still gives all of it. A
+replanned phase is reviewed on its whole diff, and so is the first review of a run.
+
+**Context:** the baseline of #186 (`evals/results/2026-11-28T13-54-31-823Z-default-workflow`),
+read with `evals:roles`, put 40 % of the cost on the reviewer, $2.64 of it cache writes. The
+records show its cache did not expire between rounds: each round's first call reads the whole
+earlier conversation from the cache. What it writes is what each round adds, between 8,000 and
+13,000 tokens, and most of it was sent before: the request and the plan in every round, and the
+phase's whole diff again in a review after a rejection. `complex` reviews four times a run.
+
+**Alternatives considered:**
+
+- **A one-hour cache for the reviewer,** as #185 proposes for pauses. Not chosen here: the
+  records show no expired cache, and a one-hour write costs twice the input instead of 1.25
+  times.
+- **A reviewer that starts each review afresh.** Not chosen: it would send everything every
+  round and lose the findings it made before, which a review after a rejection checks against.
+
+**Consequences:**
+
+- A review after a rejection judges the phase from its earlier review and the changes since. A
+  reviewer whose conversation was compacted keeps the request and the plan only as its summary
+  does.
+- The evals measure it: the reviewer's tokens in `evals:roles`, its recall and false alarms in
+  `review-seeded`, which sends one review per case and is unchanged, and false approvals in the
+  tasks.
