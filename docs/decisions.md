@@ -3496,7 +3496,9 @@ summary of what was undone. They were measured on GPT-5.6 Luna, and cost under $
 
 **Consequences:**
 
-- A `feat`: the default of `createLLMOrchestrator` changes. A consumer that wants the earlier mix
-  passes it in `roles`.
+- A breaking change, as when #127 moved the Anthropic executor to Haiku: the models
+  `createLLMOrchestrator` runs without a provider, and `createLLMAgent`'s default model on
+  OpenAI, change, and with them what a run costs and does. A consumer that wants the earlier mix
+  passes it in `roles`, and the earlier agent model in `model`.
 - The whole mix, with the rule, was not measured as one on every task; the next full measurement,
   with the router's changes, is its baseline.
