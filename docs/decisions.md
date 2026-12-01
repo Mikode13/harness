@@ -3444,3 +3444,62 @@ possible. Choosing a cheaper model per role is also what #185 measures.
   orchestrator without `roles` is built as before.
 - A snapshot restored with other `roles` goes on with them, as one restored with another
   `provider` does: the conversations carry no model.
+
+## A failing check that points at a defect is fixed by fixing the defect
+
+tags: #mikode-harness #orchestration #prompts
+
+**Decision:** the phased planner, executor and reviewer are told that a failing check, type or
+lint rule that points at a real defect is fixed by fixing that defect. Marking it as intended,
+wrapping or casting it so the check no longer sees it, or a test that asserts the defect, only
+silences the check. When the fix changes what the code does, the planner plans it and says so in
+the plan's summary; the reviewer looks for a check silenced instead of fixed.
+
+**Context:** on the evals' `strict-lint`, GPT-6.2 Sol as the planner kept the defect a failing
+rule pointed at, silenced the rule and had a test assert the defect, in every run, and every
+reviewer approved it; GPT-5.6 Sol's plans named the fix. The request asks both to keep what the
+code does and to silence no rule, so a planner could read it either way. The measurements, and
+those of the rule's two wordings, are in [learnings](learnings.md#a-cheaper-planner-kept-a-defect-the-tasks-tension-let-it-keep).
+
+**Alternatives considered:**
+
+- **Rewording the task.** Not chosen: the tension is one real requests have, and the eval is meant
+  to find a planner that keeps a defect to keep the behaviour.
+- **Naming the task's own case among the examples.** Not chosen: the eval would then measure the
+  hint, not the rule.
+
+The rule separates a defect, where the code does something wrong when it runs, from code that runs
+right with types that do not say so, which gets its types stated and narrowed so that it does
+what it did; a plan adds nothing that neither the request nor the checks need. Its first wording
+did not, and the runs added behaviour the request did not ask for.
+
+**Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
+other tasks say whether it costs anything elsewhere.
+
+## The model-API orchestrator has a cheaper default mix of its own
+
+tags: #mikode-harness #orchestration #cost
+
+**Decision:** `createLLMOrchestrator` without a provider plans on GPT-6.2 Sol at `high`, executes on
+GPT-6 Luna at `xhigh` and reviews on Claude Sonnet 5.5 at `high`. `createOrchestrator` keeps its
+mix, GPT-5.6 Sol, GPT-5.6 Luna and Opus, since the Agent SDKs run neither GPT-6 model. A provider
+still runs every role on that provider's models, as before.
+
+**Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol
+planning and Sonnet reviewing cost 41% to 70% less than the earlier mix on every task, and kept its
+quality once the roles fixed the defect a failing check points at; GPT-6 Luna, at half the price
+per token, saved on `complex` alone, and was taken on its price and the maintainer's choice. The
+measurements are in [learnings](learnings.md#the-evals-on-gpt-62-sol-sonnet-and-gpt-6-luna-2026-11-30).
+
+On the model APIs, GPT-6 Luna also takes GPT-5.6 Luna's other places: `createLLMAgent`'s default
+model on OpenAI, the explorers an OpenAI role sends, the committer of an OpenAI executor and the
+summary of what was undone. They were measured on GPT-5.6 Luna, and cost under $0.03 a run.
+
+**Consequences:**
+
+- A breaking change, as when #127 moved the Anthropic executor to Haiku: the models
+  `createLLMOrchestrator` runs without a provider, and `createLLMAgent`'s default model on
+  OpenAI, change, and with them what a run costs and does. A consumer that wants the earlier mix
+  passes it in `roles`, and the earlier agent model in `model`.
+- The whole mix, with the rule, was not measured as one on every task; the next full measurement,
+  with the router's changes, is its baseline.

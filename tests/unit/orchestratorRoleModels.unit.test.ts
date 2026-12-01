@@ -89,15 +89,15 @@ describe('createLLMOrchestrator roles', () => {
 			logger,
 			roles: {
 				executor: { provider: 'openai', model: 'gpt-5.6-terra', reasoningEffort: 'medium' },
-				reviewer: { provider: 'openai', model: 'gpt-6-astra', reasoningEffort: 'high' },
+				planner: { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'high' },
 			},
 		});
 		await orchestrator.run('Change it', { signal: new AbortController().signal });
 
 		expect(seen).toMatchObject({
-			planner: { model: 'gpt-5.6-sol', effort: 'high' },
+			planner: { model: 'gpt-6.2-sol', effort: 'high' },
 			executor: { model: 'gpt-5.6-terra', effort: 'medium' },
-			reviewer: { model: 'gpt-6-astra', effort: 'high' },
+			reviewer: { model: 'gpt-5.6-sol', effort: 'high' },
 		});
 	});
 

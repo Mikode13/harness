@@ -24,8 +24,11 @@ import {
 	type Verification,
 } from '../../src/index.ts';
 import { recordedFailureOf } from '../../src/agent/domain/recordingAgent.ts';
-import { orchestratorRolesFor } from '../../src/factory/infrastructure/agentFactory.ts';
-import { orchestratorRolesOf } from '../../src/factory/infrastructure/agentLLMFactory.ts';
+
+import {
+	llmOrchestratorRolesFor,
+	orchestratorRolesOf,
+} from '../../src/factory/infrastructure/agentLLMFactory.ts';
 import { reviewerPrompt } from '../../src/orchestration/domain/model/phasedOrchestrator.ts';
 import {
 	gradeFeedback,
@@ -84,7 +87,7 @@ export interface RunSettings {
 }
 
 // The explorers the roles send, on their provider's cheap model, as `createLLMOrchestrator` builds them.
-const explorerModels = { anthropic: 'haiku', openai: 'gpt-5.6-luna' } as const;
+const explorerModels = { anthropic: 'haiku', openai: 'gpt-6-luna' } as const;
 
 type RoleName = 'planner' | 'executor' | 'reviewer';
 const roleNames: readonly RoleName[] = ['planner', 'executor', 'reviewer'];
@@ -139,7 +142,7 @@ export function rolesOf(
 	settings: Pick<RunSettings, 'profile' | 'roles'>,
 ): Record<RoleName, RoleModel> {
 	return {
-		...orchestratorRolesFor(settings.profile === 'default' ? undefined : settings.profile),
+		...llmOrchestratorRolesFor(settings.profile === 'default' ? undefined : settings.profile),
 		...settings.roles,
 	};
 }
