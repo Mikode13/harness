@@ -1435,6 +1435,16 @@ describe('createLLMOrchestrator', () => {
 		).rejects.toThrow('maxSteps names roles that do not exist: exector');
 	});
 
+	it('refuses an inherited name as a role, such as toString', async () => {
+		await expect(
+			createLLMOrchestrator({
+				workspace,
+				maxSteps: { toString: 100 } as never,
+				logger: createLogger(),
+			}),
+		).rejects.toThrow('maxSteps names roles that do not exist: toString');
+	});
+
 	it.each([
 		['null', null],
 		['a list', [100]],
