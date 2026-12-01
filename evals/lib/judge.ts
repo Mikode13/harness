@@ -7,20 +7,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
-// The API keys the runs need, left out of the judges' environment, so each provider's command line
-// signs in with the account the maintainer logged it into, on his subscription, not on API credits.
-const apiKeys = new Set([
-	'ANTHROPIC_API_KEY',
-	'ANTHROPIC_AUTH_TOKEN',
-	'OPENAI_API_KEY',
-	'CODEX_API_KEY',
-]);
+// The variables a command line needs to start and find the account it is logged into, and no
+// other: no API key, so each signs in on the maintainer's subscription, not on API credits, and no
+// token of another service, which Astra's read-only shell could otherwise read.
+const neededVariables = [
+	'PATH',
+	'HOME',
+	'USER',
+	'LOGNAME',
+	'SHELL',
+	'TMPDIR',
+	'LANG',
+	'LC_ALL',
+	'TERM',
+	'XDG_CONFIG_HOME',
+	'CLAUDE_CONFIG_DIR',
+	'CODEX_HOME',
+	'SystemRoot',
+];
 
 function subscriptionEnvironment(): Record<string, string> {
 	return Object.fromEntries(
-		Object.entries(process.env).flatMap(([name, value]) =>
-			value === undefined || apiKeys.has(name) ? [] : [[name, value]],
-		),
+		neededVariables.flatMap(name => {
+			const value = process.env[name];
+			return value === undefined ? [] : [[name, value]];
+		}),
 	);
 }
 
@@ -37,8 +48,9 @@ async function inEmptyFolder<T>(ask: (folder: string) => Promise<T>): Promise<T>
 /**
  * The judges grade quality from outside the harness: each calls its provider's own agent SDK
  * directly, never the harness, its tools or its prompts, so no change to the harness can change how
- * a result is graded. They answer from the prompt alone, with no tools and in an empty folder, on
- * the subscription each command line is logged into. Two families, so a result one of them favors
+ * a result is graded. They answer from the prompt, in an empty folder, with only the variables a
+ * command line needs, on the subscription each command line is logged into. Opus has no tools.
+ * Astra keeps Codex's shell, which its SDK cannot turn off, in a read-only sandbox with no network. Two families, so a result one of them favors
  * because it is its own kind of answer shows as a disagreement.
  */
 export const judges = {
@@ -60,6 +72,8 @@ export const judges = {
 				if (message.subtype !== 'success') {
 					throw new Error(`Opus gave no answer: ${message.subtype}`);
 				}
+				// Such as a command line not logged in, or a subscription's limit reached.
+				if (message.is_error) throw new Error(`Opus failed: ${message.result}`);
 				answer = message.result;
 			}
 			if (answer === undefined) throw new Error('Opus ended without a result');
@@ -239,4 +253,31 @@ export function gradeFeedback(
 		'Answer with JSON only: {"found":true,"reason":"one sentence"}.',
 	].join('\n\n');
 	return askAll(prompt, finding, only);
+}
+
+/**
+ * Why each of `chosen` judges on a subscription cannot answer now, asked once with a prompt of a
+ * few tokens: a command line not logged in, or a subscription's limit reached, is found before the
+ * roles spend anything. A judge on the model APIs is checked with the keys instead.
+ */
+export async function judgeProblems(
+	chosen: readonly JudgeName[],
+	ask: (judge: JudgeName, prompt: string) => Promise<string> = (judge, prompt) =>
+		judges[judge](prompt),
+): Promise<string[]> {
+	const answers = await Promise.all(
+		chosen
+			.filter(judge => !(judge in llmJudgeKeys))
+			.map(async judge => {
+				try {
+					const answer = await ask(judge, 'Answer with {"ready": true} and nothing else.');
+					return answer.includes('ready')
+						? undefined
+						: `${judge} did not answer as asked: ${answer.slice(0, 200)}`;
+				} catch (error) {
+					return `${judge} cannot answer: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`;
+				}
+			}),
+	);
+	return answers.flatMap(problem => (problem === undefined ? [] : [problem]));
 }

@@ -3340,6 +3340,9 @@ tags: #mikode-harness #persistence #orchestration #api-design
 
 ## The harness is measured on tasks of its own, graded from outside it
 
+partially superseded by: "The judges grade on the maintainer's subscriptions" (below) — the judges
+call the providers' agent SDKs, not their model APIs.
+
 tags: #mikode-harness #evals #cost #quality
 
 **Decision:**
@@ -3358,8 +3361,7 @@ tags: #mikode-harness #evals #cost #quality
   the baseline measured again. A step whose usage went unreported makes the
   cost unknown.
 - **Quality is graded by two judges, Claude Opus 5.5 and GPT-6 Astra, through their providers'
-  agent SDKs,** the Claude Agent SDK and the Codex SDK, on the maintainer's subscriptions and not on
-  API credits, with no tools and in an empty folder, and never through the harness, so no change to the harness can change a grade, and two
+  SDKs,** never through the harness, so no change to the harness can change a grade, and two
   families show a judge that favors its own kind of answer as a disagreement. Each sees the
   request, a rubric and the diff, never the configuration.
 - **A task passes** when its hidden tests, its `test`, `typecheck` and `lint`, and its forbidden
@@ -3503,3 +3505,34 @@ summary of what was undone. They were measured on GPT-5.6 Luna, and cost under $
   passes it in `roles`, and the earlier agent model in `model`.
 - The whole mix, with the rule, was not measured as one on every task; the next full measurement,
   with the router's changes, is its baseline.
+
+## The judges grade on the maintainer's subscriptions
+
+tags: #mikode-harness #evals #cost
+
+**Decision:** the evals' judges call each provider's agent SDK, the Claude Agent SDK for Opus and
+the Codex SDK for Astra, on the subscription each command line is logged into, as `opus-sdk` and
+`astra-sdk`, the default. Their environment holds only what a command line needs to start and find
+its account, no API key and no other service's token. They answer from the prompt in an empty
+folder: Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no
+network. `opus-llm` and `astra-llm`, on the model APIs and billed to the keys, stay for when a
+subscription is not at hand, only by name. Before a paid run, the preflight asks each judge on a
+subscription for a word, so a command line not logged in or out of usage stops the run before the
+roles spend anything.
+
+**Context:** the judges called the Messages and Responses APIs with the roles' keys. GPT-6 Astra,
+at $10 in and $50 out per million tokens, is the dearest model of the whole setup, and what the
+judges spent showed in no measurement's cost, while the maintainer's API spend had passed $65 in a
+month. They still call no part of the harness, so no change to it can change a grade.
+
+**Alternatives considered:**
+
+- **Keeping them on the model APIs.** Not chosen as the default, for the cost; kept by name.
+- **One judge.** Not chosen: two families show a judge that favors its own kind of answer as a
+  disagreement, and `--judges` already leaves one out when a subscription runs out.
+
+**Consequences:**
+
+- A measurement's `judges` names `opus-sdk,astra-sdk`, so `evals:compare` does not join it, on one
+  side, with one graded by `opus,astra` before.
+- Grading spends the subscriptions' usage, which has limits a long measurement can reach.

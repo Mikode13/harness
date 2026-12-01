@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { type JudgeName, judges } from './lib/judge.ts';
+import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
 	paths,
@@ -30,7 +30,8 @@ evals/results/<time>-<profile>-<path>/. --path agent carries a whole task out wi
 the executor's model instead of the workflow, and skips the plan and review tasks. --model puts
 every role, and that agent, on one model; --role puts one role on its own, after --model.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
-the roles need are set and accepted; --skip-preflight leaves that out. The roles need the API keys
+the roles need are set and accepted, and asks each judge on a subscription for a word, to check
+that its command line is logged in and has usage left; --skip-preflight leaves that out. The roles need the API keys
 of their providers, ANTHROPIC_API_KEY and OPENAI_API_KEY. The judges run on the subscriptions the
 claude and codex command lines are logged into, never on those keys, unless --judges names
 opus-llm or astra-llm, the same judges on the model APIs, billed to the keys. Tasks: ${taskNames().join(', ')}.`;
@@ -94,9 +95,12 @@ for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
 if (!values['skip-preflight']) {
-	const problems = await problemsWith(
-		providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
-	);
+	const problems = [
+		...(await problemsWith(
+			providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
+		)),
+		...(await judgeProblems(chosenJudges)),
+	];
 	if (problems.length > 0) fail(`Nothing was run:\n- ${problems.join('\n- ')}`);
 }
 

@@ -113,7 +113,8 @@ cheaper path that fails more often can cost more per solution.
 **Quality**, graded by two judges, Claude Opus 5.5 and GPT-6 Astra, each called through its
 provider's own agent SDK, the Claude Agent SDK and the Codex SDK, and never through the harness,
 its tools or its prompts, so no change to the harness can change a grade. Each answers from the
-prompt alone, with no tools, in an empty folder, on its subscription.
+prompt, in an empty folder, with only the variables a command line needs, on its subscription:
+Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no network.
 Two families, so a result one favors because it writes like it shows as a disagreement. Each
 judge sees the request, the rubric and the diff, never which configuration made it.
 
