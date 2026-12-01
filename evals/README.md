@@ -115,6 +115,9 @@ provider's own agent SDK, the Claude Agent SDK and the Codex SDK, and never thro
 its tools or its prompts, so no change to the harness can change a grade. Each answers from the
 prompt, in an empty folder, with only the variables a command line needs, on its subscription:
 Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no network.
+Opus reads none of the user's settings. Astra reads the Codex home its login lives in, so the MCP
+servers in its `config.toml` and its global `AGENTS.md` reach the judge too: keep that home free of
+anything that should not grade.
 Two families, so a result one favors because it writes like it shows as a disagreement. Each
 judge sees the request, the rubric and the diff, never which configuration made it.
 

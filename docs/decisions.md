@@ -3515,7 +3515,8 @@ the Codex SDK for Astra, on the subscription each command line is logged into, a
 `astra-sdk`, the default. Their environment holds only what a command line needs to start and find
 its account, no API key and no other service's token. They answer from the prompt in an empty
 folder: Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no
-network. `opus-llm` and `astra-llm`, on the model APIs and billed to the keys, stay for when a
+network. Opus reads none of the user's settings; Astra reads the Codex home its login lives in, its
+`config.toml` with its MCP servers and its global `AGENTS.md`. `opus-llm` and `astra-llm`, on the model APIs and billed to the keys, stay for when a
 subscription is not at hand, only by name. Before a paid run, the preflight asks each judge on a
 subscription for a word, so a command line not logged in or out of usage stops the run before the
 roles spend anything.
@@ -3530,9 +3531,16 @@ month. They still call no part of the harness, so no change to it can change a g
 - **Keeping them on the model APIs.** Not chosen as the default, for the cost; kept by name.
 - **One judge.** Not chosen: two families show a judge that favors its own kind of answer as a
   disagreement, and `--judges` already leaves one out when a subscription runs out.
+- **Turning off Astra's MCP servers from the command line.** Not possible in general: Codex 0.154
+  merges `-c mcp_servers={}` into the configured table, so the servers stay; each would have to be
+  turned off by name.
+- **A Codex home of the judge's own.** Not chosen: the subscription's login lives in the user's
+  Codex home, and the judge's would need a copy of it kept current.
 
 **Consequences:**
 
 - A measurement's `judges` names `opus-sdk,astra-sdk`, so `evals:compare` does not join it, on one
   side, with one graded by `opus,astra` before.
 - Grading spends the subscriptions' usage, which has limits a long measurement can reach.
+- Astra's grade can depend on the maintainer's Codex home: an MCP server or a global `AGENTS.md`
+  there reaches the judge.

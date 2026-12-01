@@ -50,8 +50,10 @@ async function inEmptyFolder<T>(ask: (folder: string) => Promise<T>): Promise<T>
  * directly, never the harness, its tools or its prompts, so no change to the harness can change how
  * a result is graded. They answer from the prompt, in an empty folder, with only the variables a
  * command line needs, on the subscription each command line is logged into. Opus has no tools.
- * Astra keeps Codex's shell, which its SDK cannot turn off, in a read-only sandbox with no network. Two families, so a result one of them favors
- * because it is its own kind of answer shows as a disagreement.
+ * Astra keeps Codex's shell, which its SDK cannot turn off, in a read-only sandbox with no network,
+ * and reads the Codex home its login lives in: its `config.toml`, MCP servers included, and its
+ * global `AGENTS.md`. Opus reads none of the user's settings. Two families, so a result one of them
+ * favors because it is its own kind of answer shows as a disagreement.
  */
 export const judges = {
 	'opus-sdk': (prompt: string): Promise<string> =>
