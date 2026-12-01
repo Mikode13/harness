@@ -111,6 +111,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/** A tool of the consumer's own, which changes nothing. */
 function consumerTool() {
 	return defineTool({
 		name: 'note',

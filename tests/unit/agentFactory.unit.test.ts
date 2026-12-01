@@ -1524,5 +1524,3 @@ describe('createLLMOrchestrator', () => {
 		).rejects.toThrow('The formatter needs a cwd inside a write root of the workspace');
 	});
 });
-
-/** A tool of the consumer's own, which changes nothing. */
