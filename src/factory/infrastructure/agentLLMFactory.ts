@@ -128,7 +128,7 @@ export function isLLMReasoningEffortOf<Provider extends AgentProvider>(
 
 export interface CreateLLMAgentOptions {
 	/**
-	 * Defaults to `'sonnet'` on Anthropic and `'gpt-5.6-luna'` on OpenAI. The provider's client
+	 * Defaults to `'sonnet'` on Anthropic and `'gpt-6-luna'` on OpenAI. The provider's client
 	 * rejects a model it does not support.
 	 */
 	model?: AgentModel;
@@ -151,7 +151,7 @@ export interface CreateLLMAgentOptions {
 	workspace?: WorkspaceOptions;
 	/**
 	 * With `workspace`, a summary of what was undone, from the provider's cheap model, in place
-	 * of the undone prompts. That is Claude Haiku 5.5 or `gpt-5.6-luna`, at high effort, and the
+	 * of the undone prompts. That is Claude Haiku 5.5 or `gpt-6-luna`, at high effort, and the
 	 * call is billed with the run's tokens. Defaults to `true`.
 	 */
 	summarizeUndone?: boolean;
@@ -164,7 +164,8 @@ export interface CreateLLMAgentOptions {
 	 * The tokens of context at which the provider compacts it on its side: it replaces every turn
 	 * before that call with its own summary, which only its model reads back. The conversation
 	 * keeps every original turn. Defaults to the model's threshold: 450,000 for Claude Opus,
-	 * Fable and Sonnet and GPT astra, sol and terra, and 125,000 for Claude Haiku and GPT luna.
+	 * Fable and Sonnet and GPT astra, sol and terra, 250,000 for `gpt-6.2-sol`, below the 272,000
+	 * tokens of prompt past which it costs more, and 125,000 for Claude Haiku and GPT luna.
 	 * `false` turns compaction off. Either way, a context that no longer fits the model is
 	 * compacted once, and the call tried again. At least 50,000 on Anthropic.
 	 */
@@ -435,7 +436,7 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 
 const defaultLLMAgentModels = {
 	anthropic: 'sonnet',
-	openai: 'gpt-5.6-luna',
+	openai: 'gpt-6-luna',
 } as const satisfies Record<AgentProvider, AgentModel>;
 
 // The tokens of context at which each model compacts by default, the small ones sooner. The
@@ -445,6 +446,11 @@ const compactionThresholds: Record<ClaudeLLMModel | OpenAIModel, number> = {
 	fable: 450_000,
 	sonnet: 450_000,
 	haiku: 125_000,
+	// Below its long-prompt price, 2 times the input and 1.5 times the output past 272,000 tokens
+	// of prompt, with room for the call that passes it.
+	'gpt-6.2-sol': 250_000,
+	// As GPT-5.6 Luna's, so an executor moved to it compacts as before and the two compare.
+	'gpt-6-luna': 125_000,
 	'gpt-6-astra': 450_000,
 	'gpt-5.6-sol': 450_000,
 	'gpt-5.6-terra': 450_000,
@@ -535,12 +541,37 @@ function llmClientFor(
 	}
 }
 
+/**
+ * The roles of `createLLMOrchestrator` without a provider: GPT-6.2 Sol plans, GPT-6 Luna executes
+ * and Claude Sonnet 5.5 reviews. The Agent SDKs run neither OpenAI model, so the SDK orchestrator
+ * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost 41% to
+ * 70% less than the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) on every task, and kept its
+ * quality once the roles were told to fix the defect a failing check points at; GPT-6 Luna in
+ * place of GPT-5.6 Luna changed neither the quality nor, but on `complex`, the cost.
+ */
+const llmDefaultRoles = {
+	planner: { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'high' },
+	executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'xhigh' },
+	reviewer: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' },
+} as const satisfies Record<'planner' | 'executor' | 'reviewer', Role>;
+
+/**
+ * The roles of `createLLMOrchestrator` for `provider`, or its own default mix without one.
+ *
+ * @throws {InvalidAgentConfigError} for an unknown provider.
+ */
+export function llmOrchestratorRolesFor(
+	provider: AgentProvider | undefined,
+): Record<'planner' | 'executor' | 'reviewer', Role> {
+	return provider === undefined ? llmDefaultRoles : orchestratorRolesFor(provider);
+}
+
 /** The provider's cheap model, for the summary of what was undone. */
 function summarizerFor(provider: AgentProvider, logger: ILogger): LLMClient {
 	return provider === 'anthropic'
 		? new ClaudeLLMClient({ model: 'haiku', reasoningEffort: 'high', systemPrompt: '', logger })
 		: new OpenAILLMClient({
-				model: 'gpt-5.6-luna',
+				model: 'gpt-6-luna',
 				reasoningEffort: 'high',
 				systemPrompt: '',
 				logger,
@@ -982,7 +1013,7 @@ const exploring =
 // Each provider's cheaper model, which only finds and reads.
 const explorerRoles = {
 	anthropic: { model: 'haiku', reasoningEffort: 'medium' },
-	openai: { model: 'gpt-5.6-luna', reasoningEffort: 'medium' },
+	openai: { model: 'gpt-6-luna', reasoningEffort: 'medium' },
 } as const satisfies Record<AgentProvider, { model: AgentModel; reasoningEffort: ReasoningEffort }>;
 
 const explorerSteps = 30;
@@ -1079,7 +1110,7 @@ export async function createLLMOrchestrator({
 	if (autoCommit && !canCommit) {
 		throw new InvalidAgentConfigError('autoCommit is not supported on Windows yet');
 	}
-	const roles = withRoleModels(orchestratorRolesFor(provider), roleModels);
+	const roles = withRoleModels(llmOrchestratorRolesFor(provider), roleModels);
 	const agentsOf = roleAgents(agents);
 	const steps = perRole('maxSteps', maxSteps, defaultRoleSteps, {
 		unit: 'steps',

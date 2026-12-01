@@ -408,7 +408,7 @@ describe('the write tools, end to end through the public exports', () => {
 			],
 		});
 		const committer = JSON.stringify(openAI.mock.calls[4]?.[0]);
-		expect(committer).toContain('gpt-5.6-luna');
+		expect(committer).toContain('gpt-6-luna');
 		expect(committer).toContain('- feat: add add');
 		expect(committer).toContain('+export const add = (a: number, b: number) => a + b;');
 
@@ -508,7 +508,7 @@ describe('the write tools, end to end through the public exports', () => {
 			tools: { name?: string }[];
 			input: unknown[];
 		};
-		expect(explorerRequest.model).toBe('gpt-5.6-luna');
+		expect(explorerRequest.model).toBe('gpt-6-luna');
 		expect(explorerRequest.reasoning.effort).toBe('medium');
 		expect(explorerRequest.tools.map(tool => tool.name)).toEqual([
 			'listFiles',

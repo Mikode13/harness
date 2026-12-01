@@ -38,6 +38,23 @@ export const prices: Record<string, Price> = {
 		long: { above: 100_000, input: 0.5, cachedInput: 0.05, write: 0.625, output: 2.5 },
 	},
 	fable: { input: 10, cachedInput: 0.25, write: 12.5, output: 50 },
+	// GPT-6.2 Sol standard rates checked 2026-11-29, with 30-minute cache writes.
+	'gpt-6.2-sol': {
+		input: 2,
+		cachedInput: 0.1,
+		write: 2.5,
+		output: 10,
+		long: { above: 272_000, input: 4, cachedInput: 0.2, write: 5, output: 15 },
+	},
+	// GPT-6 Luna standard rates checked 2026-11-30 on its model page: 2 times the input and cache
+	// rates and 1.5 times the output past 272,000 tokens of prompt.
+	'gpt-6-luna': {
+		input: 0.1,
+		cachedInput: 0.01,
+		write: 0.125,
+		output: 0.5,
+		long: { above: 272_000, input: 0.2, cachedInput: 0.02, write: 0.25, output: 0.75 },
+	},
 	'gpt-6-astra': { input: 10, cachedInput: 1, write: 12.5, output: 50 },
 	'gpt-5.6-sol': { input: 5, cachedInput: 0.5, write: 6.25, output: 30 },
 	// Its cached price is the 90% discount OpenAI gives GPT-5.6's other models.
