@@ -201,6 +201,9 @@ reviewer workflow, changes nothing else in the snippet above.
 `createOrchestrator({ provider: 'anthropic' })` runs every role on one provider, for
 example when the other one is out of quota. On Anthropic, Claude Opus 5.5 plans and reviews
 and Claude Haiku 5.5 executes at `xhigh`, as `gpt-5.6-sol` and `gpt-5.6-luna` do on OpenAI.
+`createLLMOrchestrator` without a provider has a mix of its own, which the Agent SDKs cannot run:
+`gpt-6.2-sol` plans at `high`, `gpt-6-luna` executes at `xhigh` and Claude Sonnet 5.5 reviews at
+`high`.
 
 The optional `agent` field on an event identifies the orchestrator role that produced
 it (`planner`, `executor`, or `reviewer`). The optional `summary` on a `tool` event
@@ -794,7 +797,7 @@ run.
 With `workspace`, the agent's system prompt is followed by the roots and how to name a file
 in them. After the user undoes runs, the agent's next run starts from its conversation as it
 was then, with a note on what was undone and why. By default that note carries a summary
-from the provider's cheap model, Claude Haiku or `gpt-5.6-luna`, billed with the run;
+from the provider's cheap model, Claude Haiku or `gpt-6-luna`, billed with the run;
 `summarizeUndone: false` keeps to the undone prompts. A run that changed a file names its
 run in `AgentResponse.runId`. Progress reports each change as a unified `diff` on the tool's
 `completed` event.
@@ -817,7 +820,7 @@ model APIs:
 - the planner and the reviewer read, with a `showChanges` tool that gives the current task's
   changes as far as each may read them, and an `explore` tool that sends up to 4 read-only
   explorers at once, one per question, on the role's provider's cheaper model at `medium`:
-  Claude Haiku 5.5, or `gpt-5.6-luna`. Each starts from its question alone and reports where
+  Claude Haiku 5.5, or `gpt-6-luna`. Each starts from its question alone and reports where
   the answer is, the files and line ranges, as a librarian says where a book is; the role
   then reads those ranges itself, with `readFiles`, instead of searching the repository. They
   work in the background, as the agents of `agentAsTool` do, and each report reaches the role
@@ -870,8 +873,8 @@ once, **Stop** ends it, and words of your own reach the model. A run stopped thi
 so your next prompt continues from it.
 
 Each agent's context is compacted once it passes its model's threshold: 450,000 tokens for
-Claude Opus, Fable and Sonnet and GPT astra, sol and terra, and 125,000 for Claude Haiku and
-GPT luna. The provider compacts it on its side, inside the call that passes the threshold,
+Claude Opus, Fable and Sonnet and GPT astra, sol and terra, 250,000 for `gpt-6.2-sol`, which costs
+more per token past 272,000 tokens of prompt, and 125,000 for Claude Haiku and GPT luna. The provider compacts it on its side, inside the call that passes the threshold,
 replacing the turns before that call with its own summary, which only its model reads back; the
 conversation keeps every original turn. The call that compacts can lose its cache, as it did on
 OpenAI, so keep the threshold well above what a task needs. `compactAt` changes it: like

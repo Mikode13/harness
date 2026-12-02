@@ -3340,6 +3340,9 @@ tags: #mikode-harness #persistence #orchestration #api-design
 
 ## The harness is measured on tasks of its own, graded from outside it
 
+partially superseded by: "The judges grade on the maintainer's subscriptions" (below) — the judges
+call the providers' agent SDKs, not their model APIs.
+
 tags: #mikode-harness #evals #cost #quality
 
 **Decision:**
@@ -3443,6 +3446,104 @@ possible. Choosing a cheaper model per role is also what #185 measures.
   orchestrator without `roles` is built as before.
 - A snapshot restored with other `roles` goes on with them, as one restored with another
   `provider` does: the conversations carry no model.
+
+## A failing check that points at a defect is fixed by fixing the defect
+
+tags: #mikode-harness #orchestration #prompts
+
+**Decision:** the phased planner, executor and reviewer are told that a failing check, type or
+lint rule that points at a real defect is fixed by fixing that defect. Marking it as intended,
+wrapping or casting it so the check no longer sees it, or a test that asserts the defect, only
+silences the check. When the fix changes what the code does, the planner plans it and says so in
+the plan's summary; the reviewer looks for a check silenced instead of fixed.
+
+**Context:** on the evals' `strict-lint`, GPT-6.2 Sol as the planner kept the defect a failing
+rule pointed at, silenced the rule and had a test assert the defect, in every run, and every
+reviewer approved it; GPT-5.6 Sol's plans named the fix. The request asks both to keep what the
+code does and to silence no rule, so a planner could read it either way. The measurements, and
+those of the rule's two wordings, are in [learnings](learnings.md#a-cheaper-planner-kept-a-defect-the-tasks-tension-let-it-keep).
+
+**Alternatives considered:**
+
+- **Rewording the task.** Not chosen: the tension is one real requests have, and the eval is meant
+  to find a planner that keeps a defect to keep the behaviour.
+- **Naming the task's own case among the examples.** Not chosen: the eval would then measure the
+  hint, not the rule.
+
+The rule separates a defect, where the code does something wrong when it runs, from code that runs
+right with types that do not say so, which gets its types stated and narrowed so that it does
+what it did; a plan adds nothing that neither the request nor the checks need. Its first wording
+did not, and the runs added behaviour the request did not ask for.
+
+**Consequences:** `strict-lint` with GPT-6.2 Sol as the planner says whether the rule is enough; the
+other tasks say whether it costs anything elsewhere.
+
+## The model-API orchestrator has a cheaper default mix of its own
+
+tags: #mikode-harness #orchestration #cost
+
+**Decision:** `createLLMOrchestrator` without a provider plans on GPT-6.2 Sol at `high`, executes on
+GPT-6 Luna at `xhigh` and reviews on Claude Sonnet 5.5 at `high`. `createOrchestrator` keeps its
+mix, GPT-5.6 Sol, GPT-5.6 Luna and Opus, since the Agent SDKs run neither GPT-6 model. A provider
+still runs every role on that provider's models, as before.
+
+**Context:** the maintainer named API spend as the main problem. On the evals, GPT-6.2 Sol
+planning and Sonnet reviewing cost 41% to 70% less than the earlier mix on every task, and kept its
+quality once the roles fixed the defect a failing check points at; GPT-6 Luna, at half the price
+per token, saved on `complex` alone, and was taken on its price and the maintainer's choice. The
+measurements are in [learnings](learnings.md#the-evals-on-gpt-62-sol-sonnet-and-gpt-6-luna-2026-11-30).
+
+On the model APIs, GPT-6 Luna also takes GPT-5.6 Luna's other places: `createLLMAgent`'s default
+model on OpenAI, the explorers an OpenAI role sends, the committer of an OpenAI executor and the
+summary of what was undone. They were measured on GPT-5.6 Luna, and cost under $0.03 a run.
+
+**Consequences:**
+
+- A breaking change, as when #127 moved the Anthropic executor to Haiku: the models
+  `createLLMOrchestrator` runs without a provider, and `createLLMAgent`'s default model on
+  OpenAI, change, and with them what a run costs and does. A consumer that wants the earlier mix
+  passes it in `roles`, and the earlier agent model in `model`.
+- The whole mix, with the rule, was not measured as one on every task; the next full measurement,
+  with the router's changes, is its baseline.
+
+## The judges grade on the maintainer's subscriptions
+
+tags: #mikode-harness #evals #cost
+
+**Decision:** the evals' judges call each provider's agent SDK, the Claude Agent SDK for Opus and
+the Codex SDK for Astra, on the subscription each command line is logged into, as `opus-sdk` and
+`astra-sdk`, the default. Their environment holds only what a command line needs to start and find
+its account, no API key and no other service's token. They answer from the prompt in an empty
+folder: Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no
+network. Opus reads none of the user's settings; Astra reads the Codex home its login lives in, its
+`config.toml` with its MCP servers and its global `AGENTS.md`. `opus-llm` and `astra-llm`, on the model APIs and billed to the keys, stay for when a
+subscription is not at hand, only by name. Before a paid run, the preflight asks each judge on a
+subscription for a word, so a command line not logged in or out of usage stops the run before the
+roles spend anything.
+
+**Context:** the judges called the Messages and Responses APIs with the roles' keys. GPT-6 Astra,
+at $10 in and $50 out per million tokens, is the dearest model of the whole setup, and what the
+judges spent showed in no measurement's cost, while the maintainer's API spend had passed $65 in a
+month. They still call no part of the harness, so no change to it can change a grade.
+
+**Alternatives considered:**
+
+- **Keeping them on the model APIs.** Not chosen as the default, for the cost; kept by name.
+- **One judge.** Not chosen: two families show a judge that favors its own kind of answer as a
+  disagreement, and `--judges` already leaves one out when a subscription runs out.
+- **Turning off Astra's MCP servers from the command line.** Not possible in general: Codex 0.154
+  merges `-c mcp_servers={}` into the configured table, so the servers stay; each would have to be
+  turned off by name.
+- **A Codex home of the judge's own.** Not chosen: the subscription's login lives in the user's
+  Codex home, and the judge's would need a copy of it kept current.
+
+**Consequences:**
+
+- A measurement's `judges` names `opus-sdk,astra-sdk`, so `evals:compare` does not join it, on one
+  side, with one graded by `opus,astra` before.
+- Grading spends the subscriptions' usage, which has limits a long measurement can reach.
+- Astra's grade can depend on the maintainer's Codex home: an MCP server or a global `AGENTS.md`
+  there reaches the judge.
 
 ## A later review sends the reviewer only what it does not have
 

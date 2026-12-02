@@ -39,6 +39,7 @@ export default defineConfig({
 						'evals/tests/lib.test.ts',
 						'evals/tests/record.test.ts',
 						'evals/tests/preflight.test.ts',
+						'evals/tests/judge.test.ts',
 					],
 					testTimeout: 60_000,
 				},

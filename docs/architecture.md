@@ -1003,8 +1003,8 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
   bring their own repository, reads cost and teamwork from each run's record, and has two judges
   grade quality through the providers' SDKs, never through the harness, so a change to `src/`
   cannot change how its result is graded. It reaches into `src/` past the public API for three
-  things, which a change to them must keep working for it: `orchestratorRolesFor`, the models of
-  each profile's roles, to price their steps; `orchestratorRolesOf`, the roles an orchestrator
+  things, which a change to them must keep working for it: `llmOrchestratorRolesFor`, the models
+  of each profile's roles, the model APIs' default mix among them, to price their steps; `orchestratorRolesOf`, the roles an orchestrator
   built, so its reviewer eval runs the reviewer exactly as a run builds it; and `reviewerPrompt`,
   so that eval sends a known change exactly as a run's review would. It stays out of the tarball,
   as `cli/` does, and its tasks' repositories stay out of the repository's lint and formatting,

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { type JudgeName, judges } from './lib/judge.ts';
+import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
 	paths,
@@ -22,7 +22,7 @@ import { removeWorkspace } from './lib/workspace.ts';
 
 const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile default|anthropic|openai]
                   [--path workflow|agent] [--model provider:model:effort]
-                  [--role role=provider:model:effort]... [--judges opus,astra|none]
+                  [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
                   [--pause-minutes <n>] [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
@@ -30,8 +30,11 @@ evals/results/<time>-<profile>-<path>/. --path agent carries a whole task out wi
 the executor's model instead of the workflow, and skips the plan and review tasks. --model puts
 every role, and that agent, on one model; --role puts one role on its own, after --model.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
-the roles and the judges need are set and accepted; --skip-preflight leaves that out.
-Needs ANTHROPIC_API_KEY and OPENAI_API_KEY. Tasks: ${taskNames().join(', ')}.`;
+the roles need are set and accepted, and asks each judge on a subscription for a word, to check
+that its command line is logged in and has usage left; --skip-preflight leaves that out. The roles need the API keys
+of their providers, ANTHROPIC_API_KEY and OPENAI_API_KEY. The judges run on the subscriptions the
+claude and codex command lines are logged into, never on those keys, unless --judges names
+opus-llm or astra-llm, the same judges on the model APIs, billed to the keys. Tasks: ${taskNames().join(', ')}.`;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const given = process.argv.slice(2);
@@ -44,7 +47,7 @@ const { values } = parseArgs({
 		path: { type: 'string', default: 'workflow' },
 		model: { type: 'string' },
 		role: { type: 'string', multiple: true },
-		judges: { type: 'string', default: 'opus,astra' },
+		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },
@@ -92,9 +95,12 @@ for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
 if (!values['skip-preflight']) {
-	const problems = await problemsWith(
-		providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
-	);
+	const problems = [
+		...(await problemsWith(
+			providersOf({ profile, path, ...(roles ? { roles } : {}) }, chosenJudges),
+		)),
+		...(await judgeProblems(chosenJudges)),
+	];
 	if (problems.length > 0) fail(`Nothing was run:\n- ${problems.join('\n- ')}`);
 }
 

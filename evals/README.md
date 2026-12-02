@@ -20,13 +20,18 @@ read -rsp 'OpenAI API key: ' OPENAI_API_KEY && echo
 export ANTHROPIC_API_KEY OPENAI_API_KEY
 ```
 
-The runner uses these keys to authenticate API requests. It does not load a repository `.env`
+The runner uses these keys for the roles' API requests. The judges never use them: they run on the
+subscriptions the `claude` and `codex` command lines are logged into, so log both in once
+(`claude`, then `codex login`). Grading then spends the subscriptions' usage, not API credits;
+`--judges opus-sdk` or `--judges none` leaves out a judge whose subscription has run out, and
+`--judges opus-llm,astra-llm` grades with the same judges on the model APIs, billed to the keys. The runner
+does not load a repository `.env`
 or include the exported keys in agent prompts. Keep credentials outside the task fixtures:
 each fixture is copied into the workspace the agent uses. The offline suite
 (`pnpm run test:evals`) needs no keys.
 
-Before anything is paid for, the runner lists the models of every provider the chosen roles and
-judges call, which costs nothing, and stops with the reason when a key is missing or refused. It
+Before anything is paid for, the runner lists the models of every provider the chosen roles, and any judge on the model APIs, call,
+which costs nothing, and stops with the reason when a key is missing or refused. It
 names the key by its last four characters, so a key the shell still holds from before shows
 there. `--skip-preflight` leaves the check out.
 
@@ -107,7 +112,13 @@ Prettier or Vitest configuration gets it put back first, and does not pass.
 cheaper path that fails more often can cost more per solution.
 
 **Quality**, graded by two judges, Claude Opus 5.5 and GPT-6 Astra, each called through its
-provider's SDK and never through the harness, so no change to the harness can change a grade.
+provider's own agent SDK, the Claude Agent SDK and the Codex SDK, and never through the harness,
+its tools or its prompts, so no change to the harness can change a grade. Each answers from the
+prompt, in an empty folder, with only the variables a command line needs, on its subscription:
+Opus with no tools, Astra with the read-only shell the Codex SDK cannot turn off, and no network.
+Opus reads none of the user's settings. Astra reads the Codex home its login lives in, so the MCP
+servers in its `config.toml` and its global `AGENTS.md` reach the judge too: keep that home free of
+anything that should not grade.
 Two families, so a result one favors because it writes like it shows as a disagreement. Each
 judge sees the request, the rubric and the diff, never which configuration made it.
 

@@ -1,14 +1,103 @@
+import { query } from '@anthropic-ai/claude-agent-sdk';
 import Anthropic from '@anthropic-ai/sdk';
+import { Codex } from '@openai/codex-sdk';
 import OpenAI from 'openai';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 
+// The variables a command line needs to start and find the account it is logged into, and no
+// other: no API key, so each signs in on the maintainer's subscription, not on API credits, and no
+// token of another service, which Astra's read-only shell could otherwise read.
+const neededVariables = [
+	'PATH',
+	'HOME',
+	'USER',
+	'LOGNAME',
+	'SHELL',
+	'TMPDIR',
+	'LANG',
+	'LC_ALL',
+	'TERM',
+	'XDG_CONFIG_HOME',
+	'CLAUDE_CONFIG_DIR',
+	'CODEX_HOME',
+	'SystemRoot',
+];
+
+function subscriptionEnvironment(): Record<string, string> {
+	return Object.fromEntries(
+		neededVariables.flatMap(name => {
+			const value = process.env[name];
+			return value === undefined ? [] : [[name, value]];
+		}),
+	);
+}
+
+/** Runs `ask` in an empty folder of its own, which the judge has no reason to read. */
+async function inEmptyFolder<T>(ask: (folder: string) => Promise<T>): Promise<T> {
+	const folder = mkdtempSync(join(tmpdir(), 'eval-judge-'));
+	try {
+		return await ask(folder);
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
+	}
+}
+
 /**
- * The judges grade quality from outside the harness: each calls its provider's SDK directly, so
- * no change to the harness can change how a result is graded. Two families, so a result one of
- * them favors because it is its own kind of answer shows as a disagreement.
+ * The judges grade quality from outside the harness: each calls its provider's own agent SDK
+ * directly, never the harness, its tools or its prompts, so no change to the harness can change how
+ * a result is graded. They answer from the prompt, in an empty folder, with only the variables a
+ * command line needs, on the subscription each command line is logged into. Opus has no tools.
+ * Astra keeps Codex's shell, which its SDK cannot turn off, in a read-only sandbox with no network,
+ * and reads the Codex home its login lives in: its `config.toml`, MCP servers included, and its
+ * global `AGENTS.md`. Opus reads none of the user's settings. Two families, so a result one of them
+ * favors because it is its own kind of answer shows as a disagreement.
  */
 export const judges = {
-	opus: async (prompt: string): Promise<string> => {
+	'opus-sdk': (prompt: string): Promise<string> =>
+		inEmptyFolder(async folder => {
+			let answer: string | undefined;
+			for await (const message of query({
+				prompt,
+				options: {
+					model: 'claude-opus-5-5',
+					tools: [],
+					maxTurns: 1,
+					cwd: folder,
+					settingSources: [],
+					env: subscriptionEnvironment(),
+				},
+			})) {
+				if (message.type !== 'result') continue;
+				if (message.subtype !== 'success') {
+					throw new Error(`Opus gave no answer: ${message.subtype}`);
+				}
+				// Such as a command line not logged in, or a subscription's limit reached.
+				if (message.is_error) throw new Error(`Opus failed: ${message.result}`);
+				answer = message.result;
+			}
+			if (answer === undefined) throw new Error('Opus ended without a result');
+			return answer;
+		}),
+	'astra-sdk': (prompt: string): Promise<string> =>
+		inEmptyFolder(async folder => {
+			const thread = new Codex({ env: subscriptionEnvironment() }).startThread({
+				model: 'gpt-6-astra',
+				modelReasoningEffort: 'medium',
+				sandboxMode: 'read-only',
+				approvalPolicy: 'never',
+				networkAccessEnabled: false,
+				webSearchMode: 'disabled',
+				workingDirectory: folder,
+				skipGitRepoCheck: true,
+			});
+			return (await thread.run(prompt)).finalResponse;
+		}),
+	// The same judges on the model APIs, billed to the API keys, for when a subscription is not
+	// at hand. Only asked for by name, never by default.
+	'opus-llm': async (prompt: string): Promise<string> => {
 		const message = await new Anthropic().messages.create({
 			model: 'claude-opus-5-5',
 			max_tokens: 16_000,
@@ -16,7 +105,7 @@ export const judges = {
 		});
 		return message.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('');
 	},
-	astra: async (prompt: string): Promise<string> => {
+	'astra-llm': async (prompt: string): Promise<string> => {
 		const response = await new OpenAI().responses.create({
 			model: 'gpt-6-astra',
 			input: prompt,
@@ -25,6 +114,18 @@ export const judges = {
 		return response.output_text;
 	},
 } as const satisfies Record<string, (prompt: string) => Promise<string>>;
+
+/** The judges a measurement asks unless told otherwise: those on the subscriptions. */
+export const defaultJudges = [
+	'opus-sdk',
+	'astra-sdk',
+] as const satisfies readonly (keyof typeof judges)[];
+
+/** The judges billed to an API key, and whose. */
+export const llmJudgeKeys: Partial<Record<keyof typeof judges, 'anthropic' | 'openai'>> = {
+	'opus-llm': 'anthropic',
+	'astra-llm': 'openai',
+};
 
 export type JudgeName = keyof typeof judges;
 
@@ -70,7 +171,8 @@ async function askAll<Verdict>(
 	);
 }
 
-const allJudges = Object.keys(judges) as JudgeName[];
+// The API judges grade only when named: by default, the subscriptions' alone.
+const allJudges: readonly JudgeName[] = defaultJudges;
 
 const scores = z.strictObject({
 	items: z.array(
@@ -153,4 +255,31 @@ export function gradeFeedback(
 		'Answer with JSON only: {"found":true,"reason":"one sentence"}.',
 	].join('\n\n');
 	return askAll(prompt, finding, only);
+}
+
+/**
+ * Why each of `chosen` judges on a subscription cannot answer now, asked once with a prompt of a
+ * few tokens: a command line not logged in, or a subscription's limit reached, is found before the
+ * roles spend anything. A judge on the model APIs is checked with the keys instead.
+ */
+export async function judgeProblems(
+	chosen: readonly JudgeName[],
+	ask: (judge: JudgeName, prompt: string) => Promise<string> = (judge, prompt) =>
+		judges[judge](prompt),
+): Promise<string[]> {
+	const answers = await Promise.all(
+		chosen
+			.filter(judge => !(judge in llmJudgeKeys))
+			.map(async judge => {
+				try {
+					const answer = await ask(judge, 'Answer with {"ready": true} and nothing else.');
+					return answer.includes('ready')
+						? undefined
+						: `${judge} did not answer as asked: ${answer.slice(0, 200)}`;
+				} catch (error) {
+					return `${judge} cannot answer: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`;
+				}
+			}),
+	);
+	return answers.flatMap(problem => (problem === undefined ? [] : [problem]));
 }

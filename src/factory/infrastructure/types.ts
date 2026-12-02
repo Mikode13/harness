@@ -6,6 +6,7 @@ import type {
 	CodexModel,
 	CodexReasoningEffort,
 } from '#src/engines/codex/infrastructure/model/codexAgent';
+import type { OpenAIModel } from '#src/llm/infrastructure/openAILLMClient';
 import type { ILogger } from '#src/shared/domain/logger';
 
 /** Named after the company, not the product: one provider can be reached by an SDK or an API. */
@@ -13,7 +14,7 @@ export const agentProviders = ['anthropic', 'openai'] as const;
 export type AgentProvider = (typeof agentProviders)[number];
 
 /** Any provider's model. The agent the provider selects rejects one it does not support. */
-export type AgentModel = ClaudeModel | CodexModel;
+export type AgentModel = ClaudeModel | CodexModel | OpenAIModel;
 /** Any provider's reasoning effort. The agent the provider selects rejects one it does not support. */
 export type ReasoningEffort = ClaudeReasoningEffort | CodexReasoningEffort;
 
