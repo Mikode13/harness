@@ -65,6 +65,9 @@ for (const name of readdirSync(folder).sort()) {
 	const runs = readdirSync(taskFolder).filter(run => run.startsWith('run-'));
 	const byRole: Record<string, Totals> = {};
 	const totalsOf = (role: string): Totals => (byRole[role] ??= zero());
+	// A record with unreported usage, such as a call that failed with no step of its own, cannot
+	// say which role spent it: as in the evals, every role's cost is then unknown, not understated.
+	let unreportedRecords = 0;
 	for (const run of runs) {
 		const records = readdirSync(join(taskFolder, run)).filter(
 			file => file.startsWith('record-') && file.endsWith('.jsonl'),
@@ -74,6 +77,7 @@ for (const name of readdirSync(folder).sort()) {
 				entriesOf(join(taskFolder, run, record)),
 				review ? reviewModels : models,
 			);
+			if (metrics.unreported) unreportedRecords++;
 			const roleOf = (agent: string): string =>
 				review ? agent.replace(/^agent/u, 'reviewer') : agent;
 			for (const [agent, usage] of Object.entries(metrics.byAgent)) {
@@ -106,8 +110,11 @@ for (const name of readdirSync(folder).sort()) {
 		}
 	}
 	const n = runs.length;
-	process.stdout.write(`${name} (${String(n)} runs), per run:\n`);
+	process.stdout.write(
+		`${name} (${String(n)} runs), per run${unreportedRecords === 0 ? '' : `, costs unknown: usage unreported in ${String(unreportedRecords)} of its records`}:\n`,
+	);
 	for (const [role, totals] of Object.entries(byRole).sort()) {
+		if (unreportedRecords > 0) totals.cost = undefined;
 		const { inputTokens, readCacheTokens, writtenCacheTokens, outputTokens } = totals.tokens;
 		const tools = Object.entries(totals.tools)
 			.sort(([, a], [, b]) => b - a)
