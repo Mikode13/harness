@@ -174,7 +174,13 @@ describe('the phased orchestrator', () => {
 		// From the run's start, then from where the first diff was read.
 		expect(reviewer.prompts[0]).toContain('diff since 0');
 		expect(reviewer.prompts[1]).toContain('diff since 1');
-		expect(reviewer.prompts[1]).toContain('Add a markdown preview');
+		expect(reviewer.prompts[0]).toContain('Original user request:\n---\nAdd a markdown preview');
+		// The reviewer keeps its conversation: the request and the plan it has are not sent again.
+		expect(reviewer.prompts[1]).not.toContain('Add a markdown preview');
+		expect(reviewer.prompts[1]).toContain(
+			'The request and the plan are the ones of your earlier review in this run.',
+		);
+		expect(reviewer.prompts[1]).toContain('Phase 2 of 2: render');
 		expect(result.phases).toEqual([
 			{ goal: 'parse', status: 'approved', summary: 'parsed' },
 			{ goal: 'render', status: 'approved', summary: 'rendered' },
@@ -254,6 +260,10 @@ describe('the phased orchestrator', () => {
 		expect(result.response).toContain('1. parse: fixed');
 		expect(executor.prompts[1]).toContain('Fix this first:\n---\nthe null case breaks');
 		expect(executor.run).toHaveBeenCalledTimes(2);
+		// The phase's whole diff first, then only what the fix changed after the first review read it.
+		expect(reviewer.prompts[0]).toContain('What this phase changed:\n---\ndiff since 0');
+		expect(reviewer.prompts[1]).toContain('What changed since your last review of this phase');
+		expect(reviewer.prompts[1]).toContain('diff since 1');
 	});
 
 	it('sends a phase to the planner after rejections in a row, which replaces what is left', async () => {
@@ -271,6 +281,10 @@ describe('the phased orchestrator', () => {
 		expect(planner.prompts[1]).toContain('Rejected 2 times in a row; the last time:\nstill wrong');
 		expect(executor.prompts[2]).toContain('Phase 1 of 2: parse safely');
 		expect(executor.prompts[2]).not.toContain('Fix this first');
+		// A new plan is sent to the reviewer again, and its new phase reviewed on its whole diff.
+		expect(reviewer.prompts[2]).toContain('The plan changed since');
+		expect(reviewer.prompts[2]).toContain('1. parse safely (in progress)');
+		expect(reviewer.prompts[2]).toContain('What this phase changed:\n---\ndiff since 0');
 		expect(result.response).toBe(
 			'Carried out the plan in 2 phases:\n1. parse safely: c\n2. render: d',
 		);

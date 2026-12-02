@@ -85,6 +85,12 @@ describe('metricsOf', () => {
 		expect(metrics.stages).toEqual({ review: 1 });
 		expect(metrics.outcome).toBe('cancelled');
 		expect(metrics.byModel).toEqual({ opus: tokens, haiku: tokens });
+		// Each agent's tools, and how far its prompt grew: 100 in and 900 from the cache.
+		expect(metrics.toolCallsByAgent).toEqual({
+			planner: { readFile: 2 },
+			executor: { readFile: 2 },
+		});
+		expect(metrics.byAgent.planner?.largestPrompt).toBe(1000);
 	});
 
 	it('counts a call that sent subagents off, as explore does, once', () => {

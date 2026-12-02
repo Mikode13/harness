@@ -659,9 +659,12 @@ executor gets the plan with the phase in progress and any feedback, never the re
 passed, or the phase goes back to the executor with the checks' results, as a rejection; then
 the `ChangeLog` reads the phase's diff since its mark: where the run began for the first phase
 of a run of its own, where the plan was approved inside another agent's, and where the previous
-diff was read for a later one, and before a review a commit follows, `CommitFlow` freezes what
-that commit would hold. The reviewer gets the request, the plan, the phase, the executor's
-summary, the checks' results and the diff. Its approval goes to the `commit` code stage when a
+diff was read for a later one, or, for a phase that went back to the executor after a review,
+where that review read it; and before a review a commit follows, `CommitFlow` freezes what that
+commit would hold. The reviewer gets the request, the plan, the phase, the executor's summary,
+the checks' results and the diff. It keeps its conversation, so a later review in the same run
+is sent the request and the plan again only once the plan changed, and the review that follows a
+rejection, the changes since the rejected one. Its approval goes to the `commit` code stage when a
 commit follows it, or when it is the last phase and the run has a `Verifier`: the barrier runs
 again, since a command of the reviewer's may have changed what the checks saw, and a check that
 no longer passes sends the phase back to the executor as a rejection; otherwise `CommitFlow`

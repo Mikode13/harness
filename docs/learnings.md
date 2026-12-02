@@ -833,3 +833,26 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
   cost and quality where they were; the comparison's verdict was inconclusive.
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
+
+## The baseline of #186, read role by role
+
+`evals:roles` read the records of the baseline of #186
+(`evals/results/2026-11-28T13-54-31-823Z-default-workflow`, $9.43 in all), role by role. It led
+to [a later review sending the reviewer only what it does not have](decisions.md#a-later-review-sends-the-reviewer-only-what-it-does-not-have).
+
+### The reviewer's cache held, and it paid to write what it had already been sent
+
+- **What happened:** the reviewer was 40 % of the cost, and $2.64 of its share was cache writes,
+  although its cache never expired between rounds.
+- **Evidence:** each round's first call read the whole earlier conversation from the cache. What
+  each round wrote, between 8,000 and 13,000 tokens, was mostly sent before: the request and the
+  plan in every round, and a phase's whole diff again in a review after a rejection. `complex`
+  reviews four times a run.
+- **What changed:** a later review leaves out what the reviewer's conversation already holds. A
+  longer cache lifetime would not have helped, since none expired.
+
+### The planner's cost is its output, mostly reasoning
+
+- **What happened:** the planner was 49 % of the cost, $2.43 of it output, mostly reasoning.
+- **What changed:** nothing in code: its reasoning effort is configuration, so the next measurement
+  runs it at `medium` with `--role`, and a change of default would be a pull request of its own.

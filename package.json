@@ -42,6 +42,7 @@
 		"evals": "node --conditions=mikode-harness-source evals/run.ts",
 		"evals:compare": "node --conditions=mikode-harness-source evals/compare.ts",
 		"evals:rescore": "node --conditions=mikode-harness-source evals/rescore.ts",
+		"evals:roles": "node --conditions=mikode-harness-source evals/roles.ts",
 		"test:evals": "vitest run --project evals --project evals-tasks",
 		"test": "vitest run --project unit --project cli --project evals",
 		"test:unit": "vitest run --project unit --project cli",

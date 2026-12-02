@@ -914,7 +914,9 @@ The planner answers with a plan in phases. With `ask`, the user approves it firs
 carries it out, **Stop** ends the run before any phase, and any other answer is a correction
 the planner plans again with. Each phase goes to the executor, then to its barrier, then to the
 reviewer with the phase's diff. A rejection goes back to the executor, and so does a phase
-whose required checks do not pass.
+whose required checks do not pass. The reviewer keeps its conversation through the run, so it is
+sent the request and the plan once, and again only when the plan changes, and after a rejection,
+the changes since the review that rejected the phase.
 
 `requiredChecks` names the configured commands every phase must pass, each with the values of
 its parameters. A parameter left out is not given, so a run of `test` on some files never counts
