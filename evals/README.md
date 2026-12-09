@@ -47,6 +47,7 @@ pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
 pnpm run evals:compare -- evals/results/<before> evals/results/<after>
 pnpm run evals:compare -- evals/results/<before> evals/results/<again> vs evals/results/<after>
 pnpm run evals:rescore -- evals/results/<one>  # the mutant score again, in kept workspaces
+pnpm run evals:roles -- evals/results/<one>    # where each role's tokens went, per run
 pnpm run test:evals                            # the tasks' own checks, offline, free
 ```
 
