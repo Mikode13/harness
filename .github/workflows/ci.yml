@@ -1,9 +1,9 @@
 name: CI
 
 on:
+  # Every pull request, whatever its base, so pull requests into an integration branch
+  # (`<type>/<description>-integration`) are validated before they merge too.
   pull_request:
-    branches:
-      - main
   push:
     branches:
       - main

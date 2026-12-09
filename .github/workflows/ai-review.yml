@@ -8,9 +8,12 @@ name: AI Review
 # The analysis job spends that token and can write nothing; the publication job writes the
 # review and the commit status and never sees the token.
 on:
+  # pull_request_target takes this file from main whatever the base, so reviewing pull requests
+  # into an integration branch does not widen where the ai-review environment is readable.
   pull_request_target:
     branches:
       - main
+      - '*/*-integration'
     types:
       - opened
       - reopened
