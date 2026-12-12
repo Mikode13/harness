@@ -346,14 +346,26 @@ description, and returns an `Agent`. Each run decides first, then runs the chose
 run's options, and `AgentResponse.route` says what it decided:
 
 ```ts
-import { createLLMAgent, createLLMOrchestrator, createRouter } from '@mikode13/harness';
+import {
+	createFileTools,
+	createLLMAgent,
+	createLLMOrchestrator,
+	createRouter,
+	type WorkspaceOptions,
+} from '@mikode13/harness';
 
+const reading: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'read' }] };
+const workspace: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'write' }] };
 const router = createRouter({
 	routes: [
 		{
 			name: 'explain',
 			description: 'Investigates the repository and explains code. Reads only.',
-			agent: createLLMAgent('anthropic', { workspace }),
+			agent: createLLMAgent('anthropic', {
+				systemPrompt: 'You explain code in this repository. You change nothing.',
+				tools: await createFileTools('anthropic', reading),
+				workspace: reading,
+			}),
 		},
 		{
 			name: 'change',
@@ -374,7 +386,7 @@ const { response, route } = await router.run('Why does the parser test fail?', {
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
   requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
-  A request that continues one routed elsewhere reaches its route with that request added.
+  A request that clearly continues one of them reaches its route with that request added.
 - `confidence` is the decider's probability for what it decided, to debug a decision. The
   thresholds the router asks at are not calibrated yet.
 - By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on

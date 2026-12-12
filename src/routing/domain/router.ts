@@ -133,7 +133,7 @@ async function runRoute(route: Route, prompt: string, options: RunOptions): Prom
 /** What the router decided for one request, and the prompt the chosen route runs. */
 export interface RouteDecision {
 	choice: RouteChoice;
-	/** The request, with the earlier one it continues when the chosen route did not run that. */
+	/** The request, with the earlier one it continues, when it continues one. */
 	prompt: string;
 }
 
@@ -172,12 +172,10 @@ export async function decide(
 
 	const choice = chooseRoute(judgement, names);
 	if (choice.decision === 'not_applicable') return { choice, prompt: question.request };
+	// The earlier request goes with it even to the route that ran it: that route's latest turn may
+	// be another job's, and a workflow keeps no conversation between runs.
 	const { exchange } = continued;
-	const prompt =
-		exchange && exchange.route !== choice.route
-			? withEarlier(question.request, exchange)
-			: question.request;
-	return { choice, prompt };
+	return { choice, prompt: exchange ? withEarlier(question.request, exchange) : question.request };
 }
 
 async function judge(

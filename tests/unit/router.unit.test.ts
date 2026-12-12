@@ -226,6 +226,23 @@ describe('createRouter', () => {
 		expect(response.route).toMatchObject({ route: 'explain', asked: false });
 	});
 
+	it('adds the earlier request it clearly continues even for the route that ran it', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(toFix, toFix, {
+			routes: toFix.routes,
+			continues: { earlier: [0.8, 0.1], fresh: 0.1 },
+		});
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		await router.run('Go on with that.', { signal });
+
+		expect(fix.prompts.at(-1)).toBe(
+			'Go on with that.\n\nThis continues an earlier request: Refactor the parser.',
+		);
+	});
+
 	it('classifies what a consumer’s decider throws, and lets a classified failure through', async () => {
 		const { list } = routes();
 		const failing = (error: Error) =>
