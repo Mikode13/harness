@@ -448,7 +448,9 @@ through the `src/recovery/` domain; the conversation itself knows only an opaque
 write session and command checkpoint of `src/tools/infrastructure/`, and only `src/factory/`
 builds it. `src/workflow/` depends only on `src/agent/` and `src/shared/`: a stage creates an
 `Agent`, whatever builds it. `src/orchestration/` depends on `src/workflow/`'s domain, whose
-`WorkflowRunner` runs `PhasedOrchestrator`'s stages. No module imports `src/factory/`, which is
+`WorkflowRunner` runs `PhasedOrchestrator`'s stages. `src/routing/` depends only on `src/agent/`
+and `src/shared/`: a route is an `Agent`, whatever builds it, and only its infrastructure,
+`JevRouteDecider`, imports `@typesafe-ai/sdk`. No module imports `src/factory/`, which is
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
@@ -652,7 +654,8 @@ registered the turn left no session that remembers it. On exhaustion it throws
 asks its `RouteDecider` once, with the request, the latest eight requests it routed and their
 answers, and the routes' names and descriptions. When two earlier requests are both likely and
 neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
-like any other, and asks the decider again with the chosen request alone; without `ask` it ends
+like any other, and asks the decider again with the chosen request alone, or, for an answer in the user's own
+words, with the requests it offered, so one the words name goes with the prompt; without `ask` it ends
 as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
 Otherwise it runs the likeliest route with the run's options, its session, the one they name
 or the router's own, and no `onRecord`, since its own

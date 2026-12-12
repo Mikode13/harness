@@ -174,16 +174,29 @@ export async function decide(
 			};
 		}
 		const asked = await askWhichJob(continued.likely, ask, signal);
-		const prompt = asked.exchange
-			? withEarlier(question.request, asked.exchange)
-			: `${question.request}\n\nThe user adds: ${asked.words}`;
+		if (asked.exchange) {
+			const prompt = withEarlier(question.request, asked.exchange);
+			const again = await judge(
+				{ ...question, request: prompt, earlier: [asked.exchange] },
+				decider,
+				signal,
+			);
+			return { choice: askedChoice(chooseRoute(again, names)), prompt };
+		}
+		// An answer in the user's own words is judged against the requests the question offered, so
+		// one the words name reaches the route as a chosen option would. It is not asked again.
+		const words = `${question.request}\n\nThe user adds: ${asked.words}`;
 		const again = await judge(
-			{ ...question, request: prompt, earlier: asked.exchange ? [asked.exchange] : [] },
+			{ ...question, request: words, earlier: continued.likely },
 			decider,
 			signal,
 		);
-		const after = chooseRoute(again, names);
-		return { choice: after.decision === 'route' ? { ...after, asked: true } : after, prompt };
+		const named = continuation(continued.likely, again);
+		const exchange = named.kind === 'clear' ? named.exchange : undefined;
+		return {
+			choice: askedChoice(chooseRoute(again, names)),
+			prompt: exchange ? withEarlier(words, exchange) : words,
+		};
 	}
 
 	const choice = chooseRoute(judgement, names);
@@ -192,6 +205,10 @@ export async function decide(
 	// be another job's, and a workflow keeps no conversation between runs.
 	const { exchange } = continued;
 	return { choice, prompt: exchange ? withEarlier(question.request, exchange) : question.request };
+}
+
+function askedChoice(choice: RouteChoice): RouteChoice {
+	return choice.decision === 'route' ? { ...choice, asked: true } : choice;
 }
 
 async function judge(

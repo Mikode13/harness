@@ -189,6 +189,29 @@ describe('createRouter', () => {
 		expect(fix.prompts).toHaveLength(2);
 	});
 
+	it('judges an answer in words against the requests it offered, and passes the one they name', async () => {
+		const { fix, list } = routes();
+		const { decider, asked } = scripted(
+			toFix,
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			{ routes: toFix.routes, continues: { earlier: [0.1, 0.85], fresh: 0.05 } },
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		await router.run('Go on.', { signal, ask: () => ['the README one'] });
+
+		expect(asked[3]).toMatchObject({
+			request: 'Go on.\n\nThe user adds: the README one',
+			earlier: [{ request: 'Refactor the parser.' }, { request: 'Translate the README.' }],
+		});
+		expect(fix.prompts.at(-1)).toBe(
+			'Go on.\n\nThe user adds: the README one\n\nThis continues an earlier request: Translate the README.',
+		);
+	});
+
 	it('ends as not_applicable when it would ask and the run gave no ask', async () => {
 		const { fix, list } = routes();
 		const { decider } = scripted(toFix, toFix, {
