@@ -1,0 +1,501 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Agent, AgentResponse, RunOptions } from '../../src/agent/domain/agent.ts';
+import type { RunEntry } from '../../src/agent/domain/runRecord.ts';
+import { createRouter } from '../../src/factory/infrastructure/routerFactory.ts';
+import type {
+	RouteDecider,
+	RouteJudgement,
+	RouteQuestion,
+} from '../../src/routing/domain/router.ts';
+import { JevRouteDecider } from '../../src/routing/infrastructure/jevRouteDecider.ts';
+import {
+	InvalidAgentConfigError,
+	RecoverableError,
+	UnrecoverableError,
+} from '../../src/shared/domain/errors.ts';
+
+const signal = new AbortController().signal;
+const logger = () => ({ warn: vi.fn() });
+
+/** An agent that answers `answer` and keeps every prompt and the options it ran with. */
+function routeAgent(answer: string) {
+	const prompts: string[] = [];
+	const options: RunOptions[] = [];
+	const agent: Agent = {
+		run: (prompt, runOptions) => {
+			prompts.push(prompt);
+			options.push(runOptions);
+			return Promise.resolve({ response: answer, duration: 0.5 });
+		},
+	};
+	return { agent, prompts, options };
+}
+
+/** A decider that answers each judgement in turn and keeps what it was asked. */
+function scripted(...judgements: RouteJudgement[]) {
+	const asked: RouteQuestion[] = [];
+	const decider: RouteDecider = {
+		judge: question => {
+			asked.push(question);
+			const next = judgements.shift();
+			if (!next) throw new Error('no judgement left');
+			return Promise.resolve(next);
+		},
+	};
+	return { decider, asked };
+}
+
+const routes = () => {
+	const explain = routeAgent('It fails because the unit is parsed as minutes.');
+	const fix = routeAgent('Fixed, with a regression test.');
+	return {
+		explain,
+		fix,
+		list: [
+			{ name: 'explain', description: 'Explains code. Reads only.', agent: explain.agent },
+			{ name: 'fix', description: 'Changes the code and runs the checks.', agent: fix.agent },
+		],
+	};
+};
+
+const toFix: RouteJudgement = { routes: { explain: 0.1, fix: 0.85, none: 0.05 } };
+const toExplain: RouteJudgement = { routes: { explain: 0.8, fix: 0.15, none: 0.05 } };
+
+describe('createRouter', () => {
+	it('runs the likeliest route and says which in the response', async () => {
+		const { fix, explain, list } = routes();
+		const { decider, asked } = scripted(toFix);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Fix the parser.', { signal });
+
+		expect(fix.prompts).toEqual(['Fix the parser.']);
+		expect(explain.prompts).toEqual([]);
+		expect(response).toMatchObject({
+			response: 'Fixed, with a regression test.',
+			route: { decision: 'route', route: 'fix', confidence: 0.85, asked: false },
+		});
+		expect(asked[0]).toEqual({
+			request: 'Fix the parser.',
+			earlier: [],
+			routes: [
+				{ name: 'explain', description: 'Explains code. Reads only.' },
+				{ name: 'fix', description: 'Changes the code and runs the checks.' },
+			],
+		});
+	});
+
+	it('runs no route when none is likeliest, and completes with why', async () => {
+		const { fix, explain, list } = routes();
+		const { decider } = scripted({ routes: { explain: 0.1, fix: 0.2, none: 0.7 } });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Book me a flight.', { signal });
+
+		expect(fix.prompts.concat(explain.prompts)).toEqual([]);
+		expect(response).toMatchObject({
+			response: '',
+			route: { decision: 'not_applicable', reason: 'no_route', confidence: 0.7 },
+		});
+	});
+
+	it('keeps the record itself, and runs the route without it', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(toFix);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		const entries: RunEntry[] = [];
+
+		const response = await router.run('Fix the parser.', {
+			signal,
+			onRecord: entry => {
+				entries.push(entry);
+			},
+		});
+
+		expect(fix.options[0]?.onRecord).toBeUndefined();
+		expect(entries).toEqual([{ version: 2, type: 'end', outcome: 'completed', response }]);
+	});
+
+	it('gives the decider its earlier exchanges, and asks which one an ambiguous request continues', async () => {
+		const { fix, list } = routes();
+		const { decider, asked } = scripted(
+			toFix,
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			toFix,
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the duration parser.', { signal });
+		await router.run('Translate the README.', { signal });
+		const ask = vi.fn((questions: { options: { label: string }[] }[]) => [
+			questions[0]?.options[1]?.label ?? '',
+		]);
+
+		const response = await router.run('Go on with that.', { signal, ask });
+
+		expect(asked[2]?.earlier).toEqual([
+			{
+				request: 'Refactor the duration parser.',
+				answer: 'Fixed, with a regression test.',
+				route: 'fix',
+			},
+			{ request: 'Translate the README.', answer: 'Fixed, with a regression test.', route: 'fix' },
+		]);
+		expect(ask).toHaveBeenCalledWith(
+			[
+				{
+					question: 'Which earlier request does this continue?',
+					options: [
+						{
+							label: '1. Refactor the duration parser.',
+							description: 'Fixed, with a regression test.',
+						},
+						{ label: '2. Translate the README.', description: 'Fixed, with a regression test.' },
+					],
+					multiSelect: false,
+				},
+			],
+			signal,
+		);
+		const prompt = 'Go on with that.\n\nThis continues an earlier request: Translate the README.';
+		expect(asked[3]).toMatchObject({
+			request: prompt,
+			earlier: [{ request: 'Translate the README.' }],
+		});
+		expect(fix.prompts.at(-1)).toBe(prompt);
+		expect(response.route).toEqual({
+			decision: 'route',
+			route: 'fix',
+			confidence: 0.85,
+			asked: true,
+		});
+	});
+
+	it('takes an answer in the user’s own words as what the request adds', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(
+			toFix,
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			toExplain,
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		const response = await router.run('Go on.', { signal, ask: () => ['Explain the parser'] });
+
+		expect(response.route).toMatchObject({ decision: 'route', route: 'explain', asked: true });
+		expect(fix.prompts).toHaveLength(2);
+	});
+
+	it('judges an answer in words against the requests it offered, and passes the one they name', async () => {
+		const { fix, list } = routes();
+		const { decider, asked } = scripted(
+			toFix,
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			{ routes: toFix.routes, continues: { earlier: [0.1, 0.85], fresh: 0.05 } },
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		await router.run('Go on.', { signal, ask: () => ['the README one'] });
+
+		expect(asked[3]).toMatchObject({
+			request: 'Go on.\n\nThe user adds: the README one',
+			earlier: [{ request: 'Refactor the parser.' }, { request: 'Translate the README.' }],
+		});
+		expect(fix.prompts.at(-1)).toBe(
+			'Go on.\n\nThe user adds: the README one\n\nThis continues an earlier request: Translate the README.',
+		);
+	});
+
+	it('ends as not_applicable when it would ask and the run gave no ask', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(toFix, toFix, {
+			routes: toFix.routes,
+			continues: { earlier: [0.45, 0.4], fresh: 0.15 },
+		});
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		const response = await router.run('Go on.', { signal });
+
+		expect(response.route).toEqual({
+			decision: 'not_applicable',
+			reason: 'which_job',
+			confidence: 0.45,
+		});
+		expect(fix.prompts).toHaveLength(2);
+	});
+
+	it('goes on with the one earlier request it clearly continues, telling a route that did not run it', async () => {
+		const { explain, list } = routes();
+		const { decider } = scripted(toFix, {
+			routes: toExplain.routes,
+			continues: { earlier: [0.9], fresh: 0.1 },
+		});
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+
+		const response = await router.run('Why did that work?', { signal });
+
+		expect(explain.prompts).toEqual([
+			'Why did that work?\n\nThis continues an earlier request: Refactor the parser.',
+		]);
+		expect(response.route).toMatchObject({ route: 'explain', asked: false });
+	});
+
+	it('adds the earlier request it clearly continues even for the route that ran it', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(toFix, toFix, {
+			routes: toFix.routes,
+			continues: { earlier: [0.8, 0.1], fresh: 0.1 },
+		});
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+
+		await router.run('Go on with that.', { signal });
+
+		expect(fix.prompts.at(-1)).toBe(
+			'Go on with that.\n\nThis continues an earlier request: Refactor the parser.',
+		);
+	});
+
+	it('gives every run its own session, routed or not, and passes it to the route', async () => {
+		const { fix, explain, list } = routes();
+		const { decider } = scripted(toFix, toExplain, { routes: { explain: 0, fix: 0, none: 1 } });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const sessions = [
+			(await router.run('Fix it.', { signal })).session,
+			(await router.run('Explain it.', { signal })).session,
+			(await router.run('Book a flight.', { signal })).session,
+		];
+
+		expect(sessions[0]).toBeDefined();
+		expect(sessions[1]).toEqual(sessions[0]);
+		expect(sessions[2]).toEqual(sessions[0]);
+		expect(fix.options[0]?.session).toEqual(sessions[0]);
+		expect(explain.options[0]?.session).toEqual(sessions[0]);
+		const given = { id: 'chat-1' };
+		const { decider: again } = scripted(toFix);
+		const named = createRouter({ routes: list, decider: again, logger: logger() });
+		expect((await named.run('Fix it.', { signal, session: given })).session).toEqual(given);
+	});
+
+	it('classifies what a consumer’s decider throws, and lets a classified failure through', async () => {
+		const { list } = routes();
+		const failing = (error: Error) =>
+			createRouter({
+				routes: list,
+				decider: { judge: () => Promise.reject(error) },
+				logger: logger(),
+			});
+		const recoverable = new RecoverableError('busy', { cause: 'rate limited' });
+
+		await expect(failing(new Error('boom')).run('x', { signal })).rejects.toBeInstanceOf(
+			UnrecoverableError,
+		);
+		await expect(failing(recoverable).run('x', { signal })).rejects.toBe(recoverable);
+	});
+
+	it('classifies what a route throws unclassified, and lets a classified failure through', async () => {
+		const failingRoute = (error: Error) =>
+			createRouter({
+				routes: [
+					{ name: 'fix', description: 'Fixes.', agent: { run: () => Promise.reject(error) } },
+				],
+				decider: { judge: () => Promise.resolve({ routes: { fix: 1, none: 0 } }) },
+				logger: logger(),
+			});
+		const recoverable = new RecoverableError('busy', { cause: 'rate limited' });
+
+		const failure = await failingRoute(new Error('boom'))
+			.run('x', { signal })
+			.catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(UnrecoverableError);
+		expect(failure).toMatchObject({ message: 'Route "fix" failed', cause: 'boom' });
+		await expect(failingRoute(recoverable).run('x', { signal })).rejects.toBe(recoverable);
+	});
+
+	it('refuses a judgement without any of its routes', async () => {
+		const { list } = routes();
+		const router = createRouter({
+			routes: list,
+			decider: scripted({ routes: { deploy: 1 } }).decider,
+			logger: logger(),
+		});
+
+		await expect(router.run('x', { signal })).rejects.toBeInstanceOf(UnrecoverableError);
+	});
+
+	it('runs no route once cancelled', async () => {
+		const { fix, list } = routes();
+		const controller = new AbortController();
+		const decider: RouteDecider = {
+			judge: () => {
+				controller.abort();
+				return Promise.resolve(toFix);
+			},
+		};
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		await expect(router.run('x', { signal: controller.signal })).rejects.toMatchObject({
+			name: 'AbortError',
+		});
+		expect(fix.prompts).toEqual([]);
+	});
+
+	it('rejects routes it could not tell apart', () => {
+		const { agent } = routeAgent('');
+		const route = (name: string, description = 'Does things.') => ({ name, description, agent });
+
+		expect(() => createRouter({ routes: [] })).toThrow(InvalidAgentConfigError);
+		expect(() => createRouter({ routes: [route('a'), route('a')] })).toThrow(/twice/);
+		expect(() => createRouter({ routes: [route('none')] })).toThrow(InvalidAgentConfigError);
+		expect(() => createRouter({ routes: [route(' ')] })).toThrow(InvalidAgentConfigError);
+		expect(() => createRouter({ routes: [route('a', '')] })).toThrow(/description/);
+	});
+
+	it('times the whole run, the decision included', async () => {
+		const slow: Agent = {
+			run: (): Promise<AgentResponse> => Promise.resolve({ response: 'ok', duration: 0 }),
+		};
+		const decider: RouteDecider = {
+			judge: () =>
+				new Promise(resolve => {
+					setTimeout(() => {
+						resolve({ routes: { slow: 1, none: 0 } });
+					}, 20);
+				}),
+		};
+		const router = createRouter({
+			routes: [{ name: 'slow', description: 'Slow.', agent: slow }],
+			decider,
+			logger: logger(),
+		});
+
+		const { duration } = await router.run('x', { signal });
+
+		expect(duration).toBeGreaterThan(0.01);
+	});
+});
+
+describe('JevRouteDecider', () => {
+	const jevAnswer = (answers: Record<string, unknown>) =>
+		new Response(
+			JSON.stringify({
+				model: 'jev-1.14.0',
+				answers,
+				usage: { input_tokens: 10, output_tokens: 1 },
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } },
+		);
+	const choiceAnswer = (probabilities: Record<string, number>) => ({
+		type: 'choice',
+		choice: Object.entries(probabilities).sort(([, a], [, b]) => b - a)[0]?.[0],
+		confidence: 0.9,
+		probabilities,
+	});
+	const question: RouteQuestion = {
+		request: 'Go on with that.',
+		earlier: [
+			{ request: 'Refactor the parser.', answer: 'Planned.' },
+			{ request: 'Translate the README.', answer: 'Half done.', route: 'fix' },
+		],
+		routes: [
+			{ name: 'explain', description: 'Explains code.' },
+			{ name: 'fix', description: 'Changes code.' },
+		],
+	};
+
+	it('asks Jev which route and which earlier request in one call, and reads their probabilities', async () => {
+		const bodies: unknown[] = [];
+		const decider = new JevRouteDecider({
+			apiKey: 'test',
+			compression: false,
+			fetch: async (_url, init) => {
+				bodies.push(await new Response(init?.body).json());
+				return jevAnswer({
+					route: choiceAnswer({ explain: 0.1, fix: 0.8, none: 0.1 }),
+					continues: choiceAnswer({ earlier1: 0.5, earlier2: 0.3, new: 0.2 }),
+				});
+			},
+		});
+
+		const judgement = await decider.judge(question, signal);
+
+		expect(judgement).toEqual({
+			routes: { explain: 0.1, fix: 0.8, none: 0.1 },
+			continues: { earlier: [0.5, 0.3], fresh: 0.2 },
+		});
+		expect(bodies[0]).toMatchObject({
+			model: 'jev-1.14.0',
+			state: {
+				request: 'Go on with that.',
+				earlier: [
+					{ label: 'earlier1', request: 'Refactor the parser.', answer: 'Planned.' },
+					{ label: 'earlier2', request: 'Translate the README.', answer: 'Half done.' },
+				],
+			},
+			questions: {
+				route: {
+					type: 'choice',
+					criteria: {
+						explain: 'Explains code.',
+						fix: 'Changes code.',
+						none: 'None of the routes can do what the request asks.',
+					},
+				},
+				continues: { type: 'choice' },
+			},
+		});
+	});
+
+	it('asks only which route without earlier exchanges', async () => {
+		const bodies: { questions: Record<string, unknown> }[] = [];
+		const decider = new JevRouteDecider({
+			apiKey: 'test',
+			compression: false,
+			fetch: async (_url, init) => {
+				bodies.push(
+					(await new Response(init?.body).json()) as { questions: Record<string, unknown> },
+				);
+				return jevAnswer({ route: choiceAnswer({ explain: 0.7, fix: 0.2, none: 0.1 }) });
+			},
+		});
+
+		const judgement = await decider.judge({ ...question, earlier: [] }, signal);
+
+		expect(judgement).toEqual({ routes: { explain: 0.7, fix: 0.2, none: 0.1 } });
+		expect(Object.keys(bodies[0]?.questions ?? {})).toEqual(['route']);
+	});
+
+	it('classifies what Jev fails with', async () => {
+		const decider = new JevRouteDecider({
+			apiKey: 'test',
+			compression: false,
+			retry: { maxRetries: 0 },
+			fetch: () => Promise.resolve(new Response('{"detail":"down"}', { status: 500 })),
+		});
+
+		await expect(decider.judge(question, signal)).rejects.toBeInstanceOf(RecoverableError);
+	});
+
+	it('refuses an answer without probabilities', async () => {
+		const decider = new JevRouteDecider({
+			apiKey: 'test',
+			compression: false,
+			fetch: () => Promise.resolve(jevAnswer({ route: { type: 'choice', choice: 'fix' } })),
+		});
+
+		await expect(decider.judge({ ...question, earlier: [] }, signal)).rejects.toBeInstanceOf(
+			UnrecoverableError,
+		);
+	});
+});

@@ -78,6 +78,11 @@ persistent conversation service.
   answer is validated before its transition picks the next stage, stops the run on purpose,
   or completes it. Only the data a transition hands
   over crosses to the next stage, and the types check it against what that stage takes.
+- **A router** (`createRouter`): an agent that chooses, for each request, which of the agents
+  and workflows you give it runs it, or that none can, and says what it chose and how
+  confident it was in `AgentResponse.route`. It asks which earlier request a request continues
+  when two are both likely. It decides with Jev, TypeSafe AI's model of typed answers, by
+  default.
 - **Progress events**: engines report activity through a typed `ProgressEvent`
   callback, separate from the final response, so a caller decides how to render activity
   and the agent's answer. Available events depend on the path; the model API path does
@@ -120,10 +125,8 @@ and Linux; Windows support is not available.
 
 Open work is tracked in GitHub issues:
 
-- [#17](https://github.com/Mikode13/harness/issues/17): dynamic routing —
-  deciding which flow or agent a request needs, instead of always running the
-  fixed plan → execute → review workflow. It reuses the structured-decision
-  technique already proven on the reviewer.
+- [#17](https://github.com/Mikode13/harness/issues/17): the router's thresholds, calibrated
+  on its cases, and a decider on a model API to compare Jev with.
 
 Deliberately out of scope for now: MCP, long-term memory, graph execution, and
 file-based agent registries — each waits for a real need.
@@ -333,8 +336,83 @@ console.log(result.status, result.result, result.stages, result.tokens);
   events between them belong to that stage.
 - **Cancelling and timing out:** the signal cancels the whole run. `AbortSignal.timeout`
   times it out, and `isAbortError` recognizes both.
-- **Routing stays outside:** a workflow runs the flow you picked for a request. Choosing
-  that flow is [#17](https://github.com/Mikode13/harness/issues/17).
+- **A workflow runs the flow you picked:** to choose the flow for each request, give it to
+  `createRouter` as a route ([routing a request](#routing-a-request-to-an-agent-or-a-workflow)).
+
+### Routing a request to an agent or a workflow
+
+`createRouter` takes the agents and workflows a request may go to, each with a name and a
+description, and returns an `Agent`. Each run decides first, then runs the chosen route with the
+run's options, and `AgentResponse.route` says what it decided:
+
+```ts
+import {
+	createFileTools,
+	createLLMAgent,
+	createLLMOrchestrator,
+	createRouter,
+	type WorkspaceOptions,
+} from '@mikode13/harness';
+
+const reading: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'read' }] };
+const workspace: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'write' }] };
+const router = createRouter({
+	routes: [
+		{
+			name: 'explain',
+			description: 'Investigates the repository and explains code. Reads only.',
+			agent: createLLMAgent('anthropic', {
+				systemPrompt: 'You explain code in this repository. You change nothing.',
+				tools: await createFileTools('anthropic', reading),
+				workspace: reading,
+			}),
+		},
+		{
+			name: 'change',
+			description: 'Plans a change, carries it out and reviews it.',
+			agent: await createLLMOrchestrator({ workspace }),
+		},
+	],
+});
+
+const { response, route } = await router.run('Why does the parser test fail?', { signal, ask });
+// route: { decision: 'route', route: 'explain', confidence: 0.91, asked: false }
+```
+
+- Pass only the routes this environment and its user can run: the router never checks
+  credentials.
+- A workflow of `createWorkflow` is a route through `workflowAsAgent`, which runs it on the
+  request and answers with its result. One that takes and gives text needs nothing more; for
+  others, `input` builds the workflow's input from the request and `answer` renders its result,
+  told whether a stage `stopped` the run or it `completed`. The workflow's tokens, duration, run
+  and session pass through, and the run's options reach it as they are:
+
+  ```ts
+  const interviews = workflowAsAgent(analyse, {
+  	input: request => ({ transcript: request }),
+  	answer: (topics, status) =>
+  		status === 'stopped' ? topics.reason : `Practise: ${topics.list.join(', ')}`,
+  });
+  // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
+  ```
+
+- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when no route can do what the
+  request asks: the run completes with an empty `response`, and nothing runs.
+- The router keeps the requests it routed and what each answered. When a request continues one
+  of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
+  requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
+  A request that clearly continues one of them reaches its route with that request added.
+- Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
+  route runs them: it passes that session to the route and returns it in every response, a
+  run no route fits included.
+- `confidence` is the decider's probability for what it decided, to debug a decision. The
+  thresholds the router asks at are not calibrated yet.
+- By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on
+  the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
+  latest eight requests the router routed with what each run answered, each cut to 2,000: what
+  a route answered can quote the repository or a command's output. Pass a `decider` of your own
+  to keep them in. Jev's usage is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
+  its tests.
 
 ### Validating factory options
 

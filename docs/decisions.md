@@ -117,6 +117,8 @@ tags: #mikode-harness #api-design #multi-agent
 
 tags: #mikode-harness #scope-discipline #multi-agent
 
+partially superseded by: "A router chooses the route, and says so in the response" (below) — the fixed flow came first, as decided, but the router decides with Jev's typed answers, not with the reviewer's JSON technique, which stays for a decider on a model API.
+
 **Decision:** build plan → execute → review as a fixed, hardcoded sequence first; defer any dynamic "decide who handles this request" routing to a later phase.
 
 **Context:** it was tempting to design routing (not every request needs the same handling — a greeting shouldn't invoke a full architecture review) at the same time as the first workflow, since the motivating idea was clear from the start.
@@ -150,6 +152,8 @@ partially superseded by: "MiKode owns the conversation on the model APIs, and pr
 ## AgentResponse stays minimal; role-specific meaning lives at the role
 
 tags: #mikode-harness #api-design #structured-output
+
+partially superseded by: "A router chooses the route, and says so in the response" (below) — `AgentResponse` gained `route`, the route the router ran, since a consumer shows which agent handled a run. Roles still parse their own answers.
 
 **Decision:** `AgentResponse` never grew fields for "is this OK or KO" or "which agent to route to." Each orchestration role (reviewer, later router) defines its own schema and parses `response.response: string` itself.
 
@@ -3544,3 +3548,48 @@ month. They still call no part of the harness, so no change to it can change a g
 - Grading spends the subscriptions' usage, which has limits a long measurement can reach.
 - Astra's grade can depend on the maintainer's Codex home: an MCP server or a global `AGENTS.md`
   there reaches the judge.
+
+## A router chooses the route, and says so in the response
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createRouter({ routes, decider })` returns an `Agent` that decides, for each
+request, which of the consumer's agents and workflows runs it, or that none can, and runs it. The
+decision travels in `AgentResponse.route`, with the decider's confidence. When a request continues
+one of two or more earlier requests and the decider cannot tell which, the router asks through
+`RunOptions.ask`; without `ask` it ends as `not_applicable`. The default decider is Jev, behind the
+`RouteDecider` port, which a consumer can replace.
+
+**Context:** #17 asked for a router; `evals/router/cases.json` fixed what it must get right before it
+existed. The maintainer answered the design's questions on 2026-12-12, in
+[#17](https://github.com/Mikode13/harness/issues/17#issuecomment-7651653212): the route in
+`AgentResponse`, so a consumer such as the CLI shows which agent handled a run; `not_applicable` when
+it would ask and cannot; confidence in the contract, since it helps to debug and adding it later
+would be harder; and Jev as the default, with GPT-6.2 Sol if Jev does not route well enough.
+
+Jev writes no text: it answers typed questions with probabilities. So the router asks it two
+`choice` questions in one call, which route, with `none`, and which earlier request the request
+continues, with `new`, and words its own question to the user from the earlier requests.
+
+**Alternatives considered:**
+
+- **A `route` entry in the run's record.** Not chosen by the maintainer: the response is what a
+  consumer shows. Both bump `runRecordVersion`, since a reader needs the field.
+- **A model on the API writing the decision as JSON**, with the reviewer's validation and retry.
+  Kept for later, as a second decider to compare with Jev on the same cases.
+- **Leaving confidence out until a threshold is tested.** Not chosen by the maintainer.
+
+**Consequences:**
+
+- A breaking change: `runRecordVersion` is 2, as `AgentResponse` gains a field a reader needs.
+- The thresholds at which the router asks are constants, not calibrated: calibrating them, and
+  choosing between Jev and GPT-6.2 Sol, takes paid runs of `pnpm run evals:router`.
+- Jev's usage is not in the run's `Tokens`, as the context triage's is not, so a routed run's
+  tokens are its route's.
+- The router keeps its conversation in memory: it takes no snapshot, and a new router starts
+  with no earlier requests.
+- A route is an `Agent`. A workflow of `createWorkflow`, whose run gives a typed result, becomes
+  one through `workflowAsAgent`, which builds its input from the request and renders its result,
+  stopped or completed, as the answer the router keeps. The maintainer asked for it on
+  [#193](https://github.com/Mikode13/harness/pull/193#issuecomment-7657274811); discovering,
+  composing and saving workflows at run time is #194.

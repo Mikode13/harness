@@ -201,12 +201,24 @@ among several acceptable ones, a question that tells two open jobs apart and the
 `not_applicable` with nothing run after it. A case marked `writes: none` may only take routes that
 leave the repository as it was.
 
+The `coding-and-interviews` catalog adds an `interview-analysis` workflow to the coding routes:
+the same interview request goes to it there, and is `not_applicable` with the coding routes alone,
+so a new domain takes a catalog change, not a change to the router.
+
 Most cases come in pairs that differ in one detail, such as "explain why it fails" against "fix
 it", or "review" against "review and apply": a router that tells them apart reads the intent, not
 words such as "error" or "review". A few are held out, kept from tuning the router's prompt and
 run once at the end. Where one agent and the workflow are both right, both are accepted: which
 one costs less per accepted solution is for the evals to say, not the case. `pnpm test` checks
-that the cases hold together; no runner reads them until the router of #17 exists.
+that the cases hold together, and that they are scored as below.
+
+`pnpm run evals:router` decides each case with the router's default decider, Jev, without running
+the route: one call a case, two when it asks, billed to `TYPESAFE_API_KEY`. `-- --held-out` adds the
+held-out cases. A question is answered with its first option. A case is right when the router
+chose one of its routes without asking, asked with one option per job, or ran no route because
+none fits. Each line shows the decision, its confidence and its seconds. A case whose decision fails counts
+as wrong, and is kept with its error. The results go to `evals/results/<time>-router/router.json`. Running `bugfix` and `complex` through the chosen route
+is still to come.
 
 ## A task's files
 

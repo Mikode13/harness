@@ -34,6 +34,7 @@ src/tools/          what an agent can run: Tool, defineTool, the repository tool
 src/factory/        createAgent, createOrchestrator and their model-API pair, the only public way to build agents
 src/orchestration/  planner -> executor -> reviewer, in phases on a workflow or in rounds, then the commit
 src/workflow/       stages of the consumer's agents, each answer validated before its transition
+src/routing/        the router: which of the consumer's agents and workflows runs a request
 src/recovery/       what a writing run changed, recorded outside the repository so it can be undone
 src/retry/          the retry decorator
 src/shared/         ports, helpers and the failure contract used across modules
@@ -269,10 +270,23 @@ whose changes the history does not record, so it neither commits nor verifies.
 `WorkflowTransition`, whose `go` is typed against the workflow's map of stage inputs;
 `WorkflowStage` and `defineWorkflowStages`, which binds stages to that map, and its `code`,
 which binds a `WorkflowCodeStage` that runs code with the run's options instead of an agent;
-`WorkflowResult`; and `WorkflowRunner` (internal), which runs one stage at a time with an
+`WorkflowResult`; `workflowAsAgent`, which runs a workflow as an `Agent`, its input built from
+the request and its result rendered as the answer, so a router can route to it; and
+`WorkflowRunner` (internal), which runs one stage at a time with an
 agent each stage creates once per run, asks again when an answer is not JSON or its
 `Validator` rejects it, runs a code stage once, and passes only the transition's `input` to
 the next stage.
+
+### `src/routing/`
+
+`Route`, an agent or workflow the router may run with its name and description; `RouteDecider`,
+the port that judges a request against the routes, returning `RouteJudgement`, a probability for
+each route and for `none`, and, with earlier exchanges, for each one the request continues;
+`RouterAgent` (internal), which runs the route the judgement makes likeliest, or none, and keeps
+the requests it routed with their answers; and `decide`, the policy it applies, which the evals
+run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
+questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
+`RecordingAgent` outermost and defaults the decider to Jev.
 
 ### `src/recovery/`
 
@@ -436,11 +450,15 @@ through the `src/recovery/` domain; the conversation itself knows only an opaque
 write session and command checkpoint of `src/tools/infrastructure/`, and only `src/factory/`
 builds it. `src/workflow/` depends only on `src/agent/` and `src/shared/`: a stage creates an
 `Agent`, whatever builds it. `src/orchestration/` depends on `src/workflow/`'s domain, whose
-`WorkflowRunner` runs `PhasedOrchestrator`'s stages. No module imports `src/factory/`, which is
+`WorkflowRunner` runs `PhasedOrchestrator`'s stages. `src/routing/` depends only on `src/agent/`
+and `src/shared/`: a route is an `Agent`, whatever builds it, and only its infrastructure,
+`JevRouteDecider`, imports `@typesafe-ai/sdk`. No module imports `src/factory/`, which is
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
-`createLLMOrchestrator`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
+`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions` and the `Route`,
+`RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
+type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
 `CommitReport`, `RepositoryCommit` and `MadeCommit` types of `AgentResponse.commits`, the
 `PhaseResult`, `Verification`, `CheckResult` and `CheckStatus` types of `AgentResponse.phases`
@@ -573,8 +591,10 @@ Five contracts have rules of their own:
 
 External integrations are `@anthropic-ai/claude-agent-sdk` and `@openai/codex-sdk`, each reached
 only from its own engine, `openai` and `@anthropic-ai/sdk`, each reached only from its own
-`LLMClient`, `@typesafe-ai/sdk`, reached only from `JevContextTriage` and only in the `jev`
-compaction mode, which sends it the tool results it judges, and `zod`, used by
+`LLMClient`, `@typesafe-ai/sdk`, reached only from `JevContextTriage`, in the `jev` compaction
+mode, which sends it the tool results it judges, and from `JevRouteDecider`, the router's default
+decider, which sends it each request with the latest eight the router routed and their answers,
+and `zod`, used by
 `ReviewerDecisionValidator` behind the `Validator<T>` interface of `src/shared/`, by
 `defineTool`, by `readConversationSnapshot`, and by a consumer's own workflow validators. `ILogger` is the one outbound port:
 the factories default it to a stderr logger, and nothing in `src/` writes to stdout, which
@@ -631,6 +651,19 @@ consumer's `onProgress`. On a `RecoverableError` the decorator calls the engine 
 previous failure appended to the original prompt — an attempt that failed before the provider
 registered the turn left no session that remembers it. On exhaustion it throws
 `UnrecoverableError`.
+
+**A routed turn.** `createRouter` returns a `RecordingAgent` around a `RouterAgent`. Its run
+asks its `RouteDecider` once, with the request, the latest eight requests it routed and their
+answers, and the routes' names and descriptions. When two earlier requests are both likely and
+neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
+like any other, and asks the decider again with the chosen request alone, or, for an answer in the user's own
+words, with the requests it offered, so one the words name goes with the prompt; without `ask` it ends
+as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
+Otherwise it runs the likeliest route with the run's options, its session, the one they name
+or the router's own, and no `onRecord`, since its own
+record holds the run, and returns the route's response with `route` and the whole run's
+`duration`. A decider's failure ends the run before any route runs; one a consumer's decider
+throws unclassified is an `UnrecoverableError`.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`
 rounds of planner → executor → reviewer; `createLLMOrchestrator`'s phased turn follows. The
@@ -999,17 +1032,19 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
 - **`evals/` measures the harness from outside it.** It runs the factories on tasks that each
   bring their own repository, reads cost and teamwork from each run's record, and has two judges
   grade quality through the providers' SDKs, never through the harness, so a change to `src/`
-  cannot change how its result is graded. It reaches into `src/` past the public API for three
+  cannot change how its result is graded. It reaches into `src/` past the public API for five
   things, which a change to them must keep working for it: `llmOrchestratorRolesFor`, the models
   of each profile's roles, the model APIs' default mix among them, to price their steps; `orchestratorRolesOf`, the roles an orchestrator
   built, so its reviewer eval runs the reviewer exactly as a run builds it; and `reviewerPrompt`,
-  so that eval sends a known change exactly as a run's review would. It stays out of the tarball,
+  so that eval sends a known change exactly as a run's review would; and the router's `decide`
+  and `JevRouteDecider`, so `evals:router` decides each case with the policy and the decider a
+  router runs, without running the route. It stays out of the tarball,
   as `cli/` does, and its tasks' repositories stay out of the repository's lint and formatting,
   since one breaks the rules on purpose. Each run keeps the workspace's history beside its
   temporary workspace, and removes both. A run on its `agent` path builds one agent with
   `createLLMAgent` and `createFileTools`, the public API, and its `--model` and `--role` reach
   the roles through `createLLMOrchestrator`'s `roles`. `evals/router/` holds the router's golden
-  cases as data, checked offline, with no runner until the router of #17 exists.
+  cases as data, checked offline and decided by `evals:router`.
 - **Only the executor edits files, and only a destructive call is held back.**
   `createLLMOrchestrator` gives its planner and reviewer reading tools only, so they edit nothing
   through a file tool; the executor changes files only in a `write` root, each change recorded
@@ -1063,7 +1098,8 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
   CLI, queues them. Their changes and commands are made one at a time, so the history stays
   exact, but each agent can see the others' unfinished work, and a long command holds the
   others' writes until it ends.
-- **The seam has no memory or routing model.** MCP, long-term memory, graph execution and
+- **The seam has no memory.** The router of `createRouter` chooses among the routes its consumer
+  gives it, and keeps the requests it routed only in memory. MCP, long-term memory, graph execution and
   file-based agent registries are deliberately absent; each waits for a real consumer.
   `LLMAgent`'s `Conversation` lives as long as the agent, unless the consumer takes a snapshot
   of it and restores it; where a snapshot is stored is the consumer's. `createLLMOrchestrator`'s
