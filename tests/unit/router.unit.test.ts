@@ -243,6 +243,28 @@ describe('createRouter', () => {
 		);
 	});
 
+	it('gives every run its own session, routed or not, and passes it to the route', async () => {
+		const { fix, explain, list } = routes();
+		const { decider } = scripted(toFix, toExplain, { routes: { explain: 0, fix: 0, none: 1 } });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const sessions = [
+			(await router.run('Fix it.', { signal })).session,
+			(await router.run('Explain it.', { signal })).session,
+			(await router.run('Book a flight.', { signal })).session,
+		];
+
+		expect(sessions[0]).toBeDefined();
+		expect(sessions[1]).toEqual(sessions[0]);
+		expect(sessions[2]).toEqual(sessions[0]);
+		expect(fix.options[0]?.session).toEqual(sessions[0]);
+		expect(explain.options[0]?.session).toEqual(sessions[0]);
+		const given = { id: 'chat-1' };
+		const { decider: again } = scripted(toFix);
+		const named = createRouter({ routes: list, decider: again, logger: logger() });
+		expect((await named.run('Fix it.', { signal, session: given })).session).toEqual(given);
+	});
+
 	it('classifies what a consumer’s decider throws, and lets a classified failure through', async () => {
 		const { list } = routes();
 		const failing = (error: Error) =>

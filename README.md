@@ -387,6 +387,9 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
   requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
   A request that clearly continues one of them reaches its route with that request added.
+- Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
+  route runs them: it passes that session to the route and returns it in every response, a
+  run no route fits included.
 - `confidence` is the decider's probability for what it decided, to debug a decision. The
   thresholds the router asks at are not calibrated yet.
 - By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on

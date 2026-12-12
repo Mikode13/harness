@@ -1,5 +1,6 @@
 import type { Agent, AgentResponse, RouteChoice, RunOptions } from '#src/agent/domain/agent';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
+import { newSession, sessionOf } from '#src/agent/domain/session';
 import { readAnswers, type UserQuestion } from '#src/agent/domain/question';
 import { RecoverableError, UnrecoverableError } from '#src/shared/domain/errors';
 import { isAbortError } from '#src/shared/domain/isAbortError';
@@ -80,6 +81,8 @@ export class RouterAgent implements Agent {
 	private readonly decider: RouteDecider;
 	private readonly exchanges: RoutedExchange[] = [];
 	private readonly oneRun = new OneRunAtATime();
+	// The session its runs belong to when their options name none, whichever route runs them.
+	private readonly session = newSession();
 
 	constructor({ routes, decider }: { routes: Route[]; decider: RouteDecider }) {
 		this.routes = routes;
@@ -92,13 +95,19 @@ export class RouterAgent implements Agent {
 
 	private async route(prompt: string, options: RunOptions): Promise<AgentResponse> {
 		const started = performance.now();
+		const session = sessionOf(options) ?? this.session;
 		const decision = await decide(
 			{ request: prompt, earlier: this.exchanges.slice(-exchangesJudged), routes: this.routes },
 			this.decider,
 			options,
 		);
 		if (decision.choice.decision === 'not_applicable') {
-			return { response: '', duration: secondsSince(started), route: decision.choice };
+			return {
+				response: '',
+				duration: secondsSince(started),
+				session: { ...session },
+				route: decision.choice,
+			};
 		}
 		const { choice } = decision;
 		const route = this.routes.find(({ name }) => name === choice.route);
@@ -107,9 +116,16 @@ export class RouterAgent implements Agent {
 				cause: 'A decider judges only the routes it is given.',
 			});
 		}
-		const response = await runRoute(route, decision.prompt, options);
+		const response = await runRoute(route, decision.prompt, { ...options, session });
 		this.exchanges.push({ request: decision.prompt, answer: response.response, route: route.name });
-		return { ...response, duration: secondsSince(started), route: choice };
+		// Only the latest are judged, so only they are kept.
+		this.exchanges.splice(0, this.exchanges.length - exchangesJudged);
+		return {
+			...response,
+			duration: secondsSince(started),
+			session: { ...session },
+			route: choice,
+		};
 	}
 }
 

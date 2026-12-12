@@ -654,7 +654,8 @@ answers, and the routes' names and descriptions. When two earlier requests are b
 neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
 like any other, and asks the decider again with the chosen request alone; without `ask` it ends
 as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
-Otherwise it runs the likeliest route with the run's options and no `onRecord`, since its own
+Otherwise it runs the likeliest route with the run's options, its session, the one they name
+or the router's own, and no `onRecord`, since its own
 record holds the run, and returns the route's response with `route` and the whole run's
 `duration`. A decider's failure ends the run before any route runs; one a consumer's decider
 throws unclassified is an `UnrecoverableError`.
