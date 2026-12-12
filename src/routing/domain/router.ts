@@ -2,7 +2,8 @@ import type { Agent, AgentResponse, RouteChoice, RunOptions } from '#src/agent/d
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { readAnswers, type UserQuestion } from '#src/agent/domain/question';
 import { RecoverableError, UnrecoverableError } from '#src/shared/domain/errors';
-import { classifyHostFailure } from '#src/shared/domain/providerFailure';
+import { isAbortError } from '#src/shared/domain/isAbortError';
+import { classifyHostFailure, describeFailure } from '#src/shared/domain/providerFailure';
 
 /** One agent or workflow the router may run, with what it does, as the decider reads it. */
 export interface Route {
@@ -106,10 +107,26 @@ export class RouterAgent implements Agent {
 				cause: 'A decider judges only the routes it is given.',
 			});
 		}
-		// The router's own record holds the run: the route is part of it, as a role is.
-		const response = await route.agent.run(decision.prompt, { ...options, onRecord: undefined });
+		const response = await runRoute(route, decision.prompt, options);
 		this.exchanges.push({ request: decision.prompt, answer: response.response, route: route.name });
 		return { ...response, duration: secondsSince(started), route: choice };
+	}
+}
+
+/**
+ * Runs the chosen route. Its failure passes as it is when classified, as a workflow stage's does;
+ * anything else a consumer's agent throws ends the run as an `UnrecoverableError` naming it.
+ */
+async function runRoute(route: Route, prompt: string, options: RunOptions): Promise<AgentResponse> {
+	try {
+		// The router's own record holds the run: the route is part of it, as a role is.
+		return await route.agent.run(prompt, { ...options, onRecord: undefined });
+	} catch (error) {
+		// Whatever the route threw once the run was cancelled, the run ends as cancelled.
+		options.signal.throwIfAborted();
+		if (isAbortError(error)) throw error;
+		if (error instanceof RecoverableError || error instanceof UnrecoverableError) throw error;
+		throw new UnrecoverableError(`Route "${route.name}" failed`, { cause: describeFailure(error) });
 	}
 }
 

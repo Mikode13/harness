@@ -242,6 +242,25 @@ describe('createRouter', () => {
 		await expect(failing(recoverable).run('x', { signal })).rejects.toBe(recoverable);
 	});
 
+	it('classifies what a route throws unclassified, and lets a classified failure through', async () => {
+		const failingRoute = (error: Error) =>
+			createRouter({
+				routes: [
+					{ name: 'fix', description: 'Fixes.', agent: { run: () => Promise.reject(error) } },
+				],
+				decider: { judge: () => Promise.resolve({ routes: { fix: 1, none: 0 } }) },
+				logger: logger(),
+			});
+		const recoverable = new RecoverableError('busy', { cause: 'rate limited' });
+
+		const failure = await failingRoute(new Error('boom'))
+			.run('x', { signal })
+			.catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(UnrecoverableError);
+		expect(failure).toMatchObject({ message: 'Route "fix" failed', cause: 'boom' });
+		await expect(failingRoute(recoverable).run('x', { signal })).rejects.toBe(recoverable);
+	});
+
 	it('refuses a judgement without any of its routes', async () => {
 		const { list } = routes();
 		const router = createRouter({

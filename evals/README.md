@@ -212,8 +212,8 @@ that the cases hold together, and that they are scored as below.
 the route: one call a case, two when it asks, billed to `TYPESAFE_API_KEY`. `-- --held-out` adds the
 held-out cases. A question is answered with its first option. A case is right when the router
 chose one of its routes without asking, asked with one option per job, or ran no route because
-none fits. Each line shows the decision, its confidence and its seconds; the results go to
-`evals/results/<time>-router/router.json`. Running `bugfix` and `complex` through the chosen route
+none fits. Each line shows the decision, its confidence and its seconds. A case whose decision fails counts
+as wrong, and is kept with its error. The results go to `evals/results/<time>-router/router.json`. Running `bugfix` and `complex` through the chosen route
 is still to come.
 
 ## A task's files

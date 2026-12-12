@@ -336,8 +336,8 @@ console.log(result.status, result.result, result.stages, result.tokens);
   events between them belong to that stage.
 - **Cancelling and timing out:** the signal cancels the whole run. `AbortSignal.timeout`
   times it out, and `isAbortError` recognizes both.
-- **Routing stays outside:** a workflow runs the flow you picked for a request. Choosing
-  that flow is [#17](https://github.com/Mikode13/harness/issues/17).
+- **A workflow runs the flow you picked:** to choose the flow for each request, give it to
+  `createRouter` as a route ([routing a request](#routing-a-request-to-an-agent-or-a-workflow)).
 
 ### Routing a request to an agent or a workflow
 
@@ -377,8 +377,11 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   A request that continues one routed elsewhere reaches its route with that request added.
 - `confidence` is the decider's probability for what it decided, to debug a decision. The
   thresholds the router asks at are not calibrated yet.
-- By default it decides with Jev, which reads `TYPESAFE_API_KEY` on the first run; Jev's usage
-  is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
+- By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on
+  the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
+  latest eight requests the router routed with what each run answered, each cut to 2,000: what
+  a route answered can quote the repository or a command's output. Pass a `decider` of your own
+  to keep them in. Jev's usage is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
   its tests.
 
 ### Validating factory options

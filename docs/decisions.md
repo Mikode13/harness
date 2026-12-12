@@ -117,6 +117,8 @@ tags: #mikode-harness #api-design #multi-agent
 
 tags: #mikode-harness #scope-discipline #multi-agent
 
+partially superseded by: "A router chooses the route, and says so in the response" (below) — the fixed flow came first, as decided, but the router decides with Jev's typed answers, not with the reviewer's JSON technique, which stays for a decider on a model API.
+
 **Decision:** build plan → execute → review as a fixed, hardcoded sequence first; defer any dynamic "decide who handles this request" routing to a later phase.
 
 **Context:** it was tempting to design routing (not every request needs the same handling — a greeting shouldn't invoke a full architecture review) at the same time as the first workflow, since the motivating idea was clear from the start.
@@ -150,6 +152,8 @@ partially superseded by: "MiKode owns the conversation on the model APIs, and pr
 ## AgentResponse stays minimal; role-specific meaning lives at the role
 
 tags: #mikode-harness #api-design #structured-output
+
+partially superseded by: "A router chooses the route, and says so in the response" (below) — `AgentResponse` gained `route`, the route the router ran, since a consumer shows which agent handled a run. Roles still parse their own answers.
 
 **Decision:** `AgentResponse` never grew fields for "is this OK or KO" or "which agent to route to." Each orchestration role (reviewer, later router) defines its own schema and parses `response.response: string` itself.
 

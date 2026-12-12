@@ -587,8 +587,10 @@ Five contracts have rules of their own:
 
 External integrations are `@anthropic-ai/claude-agent-sdk` and `@openai/codex-sdk`, each reached
 only from its own engine, `openai` and `@anthropic-ai/sdk`, each reached only from its own
-`LLMClient`, `@typesafe-ai/sdk`, reached only from `JevContextTriage` and only in the `jev`
-compaction mode, which sends it the tool results it judges, and `zod`, used by
+`LLMClient`, `@typesafe-ai/sdk`, reached only from `JevContextTriage`, in the `jev` compaction
+mode, which sends it the tool results it judges, and from `JevRouteDecider`, the router's default
+decider, which sends it each request with the latest eight the router routed and their answers,
+and `zod`, used by
 `ReviewerDecisionValidator` behind the `Validator<T>` interface of `src/shared/`, by
 `defineTool`, by `readConversationSnapshot`, and by a consumer's own workflow validators. `ILogger` is the one outbound port:
 the factories default it to a stderr logger, and nothing in `src/` writes to stdout, which
@@ -1024,17 +1026,19 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
 - **`evals/` measures the harness from outside it.** It runs the factories on tasks that each
   bring their own repository, reads cost and teamwork from each run's record, and has two judges
   grade quality through the providers' SDKs, never through the harness, so a change to `src/`
-  cannot change how its result is graded. It reaches into `src/` past the public API for three
+  cannot change how its result is graded. It reaches into `src/` past the public API for five
   things, which a change to them must keep working for it: `llmOrchestratorRolesFor`, the models
   of each profile's roles, the model APIs' default mix among them, to price their steps; `orchestratorRolesOf`, the roles an orchestrator
   built, so its reviewer eval runs the reviewer exactly as a run builds it; and `reviewerPrompt`,
-  so that eval sends a known change exactly as a run's review would. It stays out of the tarball,
+  so that eval sends a known change exactly as a run's review would; and the router's `decide`
+  and `JevRouteDecider`, so `evals:router` decides each case with the policy and the decider a
+  router runs, without running the route. It stays out of the tarball,
   as `cli/` does, and its tasks' repositories stay out of the repository's lint and formatting,
   since one breaks the rules on purpose. Each run keeps the workspace's history beside its
   temporary workspace, and removes both. A run on its `agent` path builds one agent with
   `createLLMAgent` and `createFileTools`, the public API, and its `--model` and `--role` reach
   the roles through `createLLMOrchestrator`'s `roles`. `evals/router/` holds the router's golden
-  cases as data, checked offline, with no runner until the router of #17 exists.
+  cases as data, checked offline and decided by `evals:router`.
 - **Only the executor edits files, and only a destructive call is held back.**
   `createLLMOrchestrator` gives its planner and reviewer reading tools only, so they edit nothing
   through a file tool; the executor changes files only in a `write` root, each change recorded
@@ -1088,7 +1092,8 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
   CLI, queues them. Their changes and commands are made one at a time, so the history stays
   exact, but each agent can see the others' unfinished work, and a long command holds the
   others' writes until it ends.
-- **The seam has no memory or routing model.** MCP, long-term memory, graph execution and
+- **The seam has no memory.** The router of `createRouter` chooses among the routes its consumer
+  gives it, and keeps the requests it routed only in memory. MCP, long-term memory, graph execution and
   file-based agent registries are deliberately absent; each waits for a real consumer.
   `LLMAgent`'s `Conversation` lives as long as the agent, unless the consumer takes a snapshot
   of it and restores it; where a snapshot is stored is the consumer's. `createLLMOrchestrator`'s

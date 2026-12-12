@@ -36,6 +36,8 @@ if (problems.length > 0) {
 
 const decider = new JevRouteDecider();
 const results: RouterCaseResult[] = [];
+/** A case whose decision failed: counted as wrong, and kept with its error. */
+const failures: { id: string; heldOut: boolean; expected: string; error: string }[] = [];
 for (const each of cases.cases.filter(one => heldOut || !one.heldOut)) {
 	const catalog = cases.catalogs[each.catalog] ?? [];
 	try {
@@ -50,16 +52,27 @@ for (const each of cases.cases.filter(one => heldOut || !one.heldOut)) {
 			`${result.correct ? 'ok  ' : 'MISS'} ${each.id}: ${got}, confidence ${choice.confidence.toFixed(2)}, ${result.seconds.toFixed(2)} s\n`,
 		);
 	} catch (error) {
-		process.stderr.write(
-			`FAIL ${each.id}: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
+		const message = error instanceof Error ? error.message : String(error);
+		failures.push({
+			id: each.id,
+			heldOut: each.heldOut,
+			expected: each.expected.decision,
+			error: message,
+		});
+		process.stderr.write(`FAIL ${each.id}: ${message}\n`);
 	}
 }
 
 const correct = results.filter(result => result.correct).length;
-process.stderr.write(`\n${String(correct)} of ${String(results.length)} decided right.\n`);
+const decided = results.length + failures.length;
+process.stderr.write(
+	`\n${String(correct)} of ${String(decided)} decided right; ${String(failures.length)} failed.\n`,
+);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const folder = join(import.meta.dirname, 'results', `${stamp}-router`);
 mkdirSync(folder, { recursive: true });
-writeFileSync(join(folder, 'router.json'), `${JSON.stringify(results, null, '\t')}\n`);
+writeFileSync(
+	join(folder, 'router.json'),
+	`${JSON.stringify({ results, failures }, null, '\t')}\n`,
+);
 process.stderr.write(`Results: ${folder}\n`);

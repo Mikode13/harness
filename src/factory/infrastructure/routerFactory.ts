@@ -13,7 +13,12 @@ export interface CreateRouterOptions {
 	 * run: the router never checks credentials.
 	 */
 	routes: Route[];
-	/** Judges each request. Defaults to Jev, which reads `TYPESAFE_API_KEY` on the first run. */
+	/**
+	 * Judges each request. Defaults to Jev, which reads `TYPESAFE_API_KEY` on the first run and is
+	 * sent, for each decision, the request and the latest eight requests the router routed with
+	 * what each run answered, each cut short: what a route answered can quote the repository or a
+	 * command's output. A decider of the consumer's own keeps them in.
+	 */
 	decider?: RouteDecider;
 	logger?: ILogger;
 }
