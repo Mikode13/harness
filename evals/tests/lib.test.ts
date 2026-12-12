@@ -13,7 +13,14 @@ import {
 } from '../lib/compare.ts';
 import { itemsOf, planCoverage, rubricScore } from '../lib/judge.ts';
 import { metricsOf } from '../lib/metrics.ts';
-import { loadRouterCases, problemsOf, type RouterCases } from '../lib/router.ts';
+import {
+	exchangesOf,
+	loadRouterCases,
+	problemsOf,
+	scoreRouterCase,
+	type RouterCases,
+} from '../lib/router.ts';
+import type { RouteDecider } from '../../src/routing/domain/router.ts';
 import { costOf, costOfKey, priceKey } from '../lib/prices.ts';
 import { rolesFromArguments, type TaskResult } from '../lib/runners.ts';
 import { loadTask } from '../lib/tasks.ts';
@@ -26,7 +33,7 @@ import {
 import { type RunSummary, summaryOf } from '../lib/summary.ts';
 
 const tokens = { inputTokens: 100, readCacheTokens: 900, writtenCacheTokens: 0, outputTokens: 10 };
-const progress = (event: ProgressEvent): RunEntry => ({ version: 1, type: 'progress', event });
+const progress = (event: ProgressEvent): RunEntry => ({ version: 2, type: 'progress', event });
 const step = (agent?: 'planner' | 'executor'): ProgressEvent => ({
 	type: 'step',
 	step: 1,
@@ -70,7 +77,7 @@ describe('metricsOf', () => {
 				progress(read('src/a.ts:201-400', 'executor')),
 				progress(read('src/a.ts:1-200', 'planner')),
 				progress({ type: 'workflowStage', stage: 'review', attempt: 1 }),
-				{ version: 1, type: 'end', outcome: 'cancelled', by: 'abort' },
+				{ version: 2, type: 'end', outcome: 'cancelled', by: 'abort' },
 			],
 			{ planner: 'opus', 'planner/explorer': 'haiku' },
 		);
@@ -532,6 +539,73 @@ describe("the router's cases", () => {
 	});
 });
 
+describe("the router's scoring", () => {
+	const { catalogs, cases } = loadRouterCases();
+	const catalog = catalogs.coding ?? [];
+	const caseOf = (id: string) => {
+		const found = cases.find(each => each.id === id);
+		if (!found) throw new Error(`no case ${id}`);
+		return found;
+	};
+	const always = (routes: Record<string, number>, continues?: number[]): RouteDecider => ({
+		judge: ({ earlier }) =>
+			Promise.resolve({
+				routes,
+				...(continues && earlier.length > 0
+					? { continues: { earlier: continues, fresh: 1 - continues.reduce((a, b) => a + b, 0) } }
+					: {}),
+			}),
+	});
+	const signal = new AbortController().signal;
+
+	it('pairs each user message with the answers after it', () => {
+		expect(
+			exchangesOf([
+				{ from: 'user', text: 'a' },
+				{ from: 'assistant', text: 'b' },
+				{ from: 'assistant', text: 'c' },
+				{ from: 'user', text: 'd' },
+			]),
+		).toEqual([
+			{ request: 'a', answer: 'b\nc' },
+			{ request: 'd', answer: '' },
+		]);
+	});
+
+	it('takes a route it accepts as right, and another as a miss', async () => {
+		const toFix = always({ explain: 0.1, fix: 0.8, 'code-workflow': 0.05, review: 0, none: 0.05 });
+
+		expect(await scoreRouterCase(caseOf('fix-failing-test'), catalog, toFix, signal)).toMatchObject(
+			{
+				correct: true,
+				choice: { decision: 'route', route: 'fix' },
+			},
+		);
+		expect(
+			await scoreRouterCase(caseOf('explain-failing-test'), catalog, toFix, signal),
+		).toMatchObject({ correct: false });
+	});
+
+	it('takes not_applicable as right only when no route fits', async () => {
+		const none = always({ explain: 0.1, fix: 0.1, 'code-workflow': 0, review: 0, none: 0.8 });
+
+		expect(await scoreRouterCase(caseOf('flight'), catalog, none, signal)).toMatchObject({
+			correct: true,
+		});
+	});
+
+	it('takes a question with one option per job as right, and going on without asking as a miss', async () => {
+		const routes = { explain: 0, fix: 0.9, 'code-workflow': 0.1, review: 0, none: 0 };
+		const each = caseOf('continue-two-jobs');
+
+		const asked = await scoreRouterCase(each, catalog, always(routes, [0.45, 0.4]), signal);
+		const clear = await scoreRouterCase(each, catalog, always(routes, [0.9, 0.05]), signal);
+
+		expect(asked).toMatchObject({ correct: true, asked: { options: [{}, {}] } });
+		expect(clear).toMatchObject({ correct: false, choice: { asked: false } });
+	});
+});
+
 describe('testFiles', () => {
 	it("finds the agents' test and spec files, and leaves the hidden tests out", () => {
 		const workspace = mkdtempSync(join(tmpdir(), 'eval-tests-'));
@@ -562,7 +636,7 @@ describe('testFiles', () => {
 describe('a run whose usage went unreported at its end', () => {
 	it('has no cost, and cannot make a task cheaper', () => {
 		const failed: RunEntry = {
-			version: 1,
+			version: 2,
 			type: 'end',
 			outcome: 'failed',
 			failure: {
@@ -601,7 +675,7 @@ describe('a run whose usage went unreported at its end', () => {
 
 	it('has no cost when a completed run says a call reported no usage', () => {
 		const completed: RunEntry = {
-			version: 1,
+			version: 2,
 			type: 'end',
 			outcome: 'completed',
 			response: { response: 'done', duration: 1 },

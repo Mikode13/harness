@@ -413,7 +413,7 @@ describe('createAgent', () => {
 			onRecord: entry => void entries.push(entry),
 		});
 
-		expect(entries.at(-1)).toEqual({ version: 1, type: 'end', outcome: 'completed', response });
+		expect(entries.at(-1)).toEqual({ version: 2, type: 'end', outcome: 'completed', response });
 		expect(entries.every(entry => entry.type === 'progress' || entry.type === 'end')).toBe(true);
 		expect(ask).not.toHaveBeenCalled();
 		expect(approve).not.toHaveBeenCalled();
@@ -513,7 +513,7 @@ describe('createLLMAgent', () => {
 
 		expect(entries.map(entry => entry.type)).toEqual(['progress', 'progress', 'end']);
 		expect(entries[1]).toMatchObject({ event: { type: 'agentMessage', message: 'hi' } });
-		expect(entries.at(-1)).toEqual({ version: 1, type: 'end', outcome: 'completed', response });
+		expect(entries.at(-1)).toEqual({ version: 2, type: 'end', outcome: 'completed', response });
 	});
 
 	it('sends the system prompt with the default OpenAI model', async () => {

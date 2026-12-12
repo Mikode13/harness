@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { RouteChoice } from '../../src/agent/domain/agent.ts';
+import type { UserQuestion } from '../../src/agent/domain/question.ts';
+import { decide, type RouteDecider, type RoutedExchange } from '../../src/routing/domain/router.ts';
 
 /**
  * The router's golden cases: what choosing a route among a consumer's agents and workflows
  * (harness#17) must get right, written before the router exists. Each case gives a request, the
- * conversation before it and the routes on offer, and says which decisions are acceptable. No
- * runner reads them yet: one comes with the router, and runs selection alone first, which costs
- * one call per case, then `bugfix` and `complex` end to end through the route it chose.
+ * conversation before it and the routes on offer, and says which decisions are acceptable.
+ * `pnpm run evals:router` runs selection alone on them, through `scoreRouterCase`; running
+ * `bugfix` and `complex` end to end through the route it chose is still to come.
  */
 
 const route = z.strictObject({
@@ -113,4 +116,79 @@ export function problemsOf({ catalogs, cases }: RouterCases): string[] {
 		);
 	}
 	return problems;
+}
+
+/** What the router decided on one case, and whether it was right. */
+export interface RouterCaseResult {
+	id: string;
+	heldOut: boolean;
+	expected: RouteCase['expected']['decision'];
+	/** The router's decision, as `AgentResponse.route` would carry it. */
+	choice: RouteChoice;
+	/** The question it asked first, when it asked one. */
+	asked?: UserQuestion;
+	correct: boolean;
+	/** Wall-clock seconds the decision took, every call to the decider and the answer included. */
+	seconds: number;
+}
+
+/** The case's conversation as the router keeps it: each user message with the answer after it. */
+export function exchangesOf(context: RouteCase['context']): RoutedExchange[] {
+	const exchanges: RoutedExchange[] = [];
+	for (const message of context) {
+		if (message.from === 'user') exchanges.push({ request: message.text, answer: '' });
+		else {
+			const last = exchanges.at(-1);
+			if (last) last.answer = last.answer === '' ? message.text : `${last.answer}\n${message.text}`;
+		}
+	}
+	return exchanges;
+}
+
+/**
+ * Decides one case with the router's policy, without running the route. A question is answered
+ * with its first option, and a case that expects one is right when the router asked with as many
+ * options as the case has jobs. A route case is right when the router chose, without asking, one
+ * of the routes it accepts; a `not_applicable` case, when it ran no route because none fits.
+ */
+export async function scoreRouterCase(
+	each: RouteCase,
+	catalog: RouterCases['catalogs'][string],
+	decider: RouteDecider,
+	signal: AbortSignal,
+): Promise<RouterCaseResult> {
+	let asked: UserQuestion | undefined;
+	const started = performance.now();
+	const { choice } = await decide(
+		{
+			request: each.request,
+			earlier: exchangesOf(each.context),
+			routes: catalog.map(({ name, description }) => ({ name, description })),
+		},
+		decider,
+		{
+			signal,
+			ask: questions => {
+				asked = questions[0];
+				return questions.map(question => question.options[0]?.label ?? '');
+			},
+		},
+	);
+	const seconds = (performance.now() - started) / 1000;
+	const { expected } = each;
+	const correct =
+		expected.decision === 'ask'
+			? asked?.options.length === expected.jobs.length
+			: expected.decision === 'not_applicable'
+				? choice.decision === 'not_applicable' && choice.reason === 'no_route'
+				: choice.decision === 'route' && !choice.asked && expected.routes.includes(choice.route);
+	return {
+		id: each.id,
+		heldOut: each.heldOut,
+		expected: expected.decision,
+		choice,
+		...(asked ? { asked } : {}),
+		correct,
+		seconds,
+	};
 }

@@ -110,19 +110,19 @@ describe('the run record', () => {
 			'end:completed',
 		]);
 		expect(entries.find(entry => entry.type === 'question')).toEqual({
-			version: 1,
+			version: 2,
 			type: 'question',
 			id: 1,
 			questions: [question],
 			origin: {},
 		});
 		expect(entries.find(entry => entry.type === 'answer')).toEqual({
-			version: 1,
+			version: 2,
 			type: 'answer',
 			id: 1,
 			answers: ['Two functions'],
 		});
-		expect(entries.at(-1)).toEqual({ version: 1, type: 'end', outcome: 'completed', response });
+		expect(entries.at(-1)).toEqual({ version: 2, type: 'end', outcome: 'completed', response });
 		// The consumer's own callbacks work as they did.
 		expect(progress.mock.calls.map(([event]) => event as unknown)).toEqual(
 			entries.flatMap(entry => (entry.type === 'progress' ? [entry.event] : [])),
@@ -157,14 +157,14 @@ describe('the run record', () => {
 		]);
 		expect(entries.filter(entry => entry.type.startsWith('approval'))).toEqual([
 			{
-				version: 1,
+				version: 2,
 				type: 'approvalRequest',
 				id: 1,
 				request: { tool: 'delete', input: {}, risk: 'destructive' },
 				origin: {},
 			},
 			{
-				version: 1,
+				version: 2,
 				type: 'approvalDecision',
 				id: 1,
 				decision: { approved: false, reason: 'Keep it' },
@@ -184,7 +184,7 @@ describe('the run record', () => {
 		await expect(run).rejects.toBe(failure);
 		expect(entries).toEqual([
 			{
-				version: 1,
+				version: 2,
 				type: 'end',
 				outcome: 'failed',
 				failure: {
@@ -219,7 +219,7 @@ describe('the run record', () => {
 			'question',
 			'end:cancelled',
 		]);
-		expect(entries.at(-1)).toEqual({ version: 1, type: 'end', outcome: 'cancelled', by: 'abort' });
+		expect(entries.at(-1)).toEqual({ version: 2, type: 'end', outcome: 'cancelled', by: 'abort' });
 	});
 
 	it('tells a timeout from an abort', async () => {
@@ -240,7 +240,7 @@ describe('the run record', () => {
 		await expect(
 			recorded(new FakeLLMClient(textResponse('late'))).run('go', { signal, onRecord }),
 		).rejects.toMatchObject({ name: 'AbortError' });
-		const timedOut = { version: 1, type: 'end', outcome: 'cancelled', by: 'timeout' };
+		const timedOut = { version: 2, type: 'end', outcome: 'cancelled', by: 'timeout' };
 		expect(entries).toEqual([timedOut, timedOut]);
 	});
 
@@ -371,7 +371,7 @@ describe('the run record', () => {
 		// `run()` settled while the record still took the question: the end comes after it.
 		expect(entries.at(-1)).toMatchObject({ type: 'question' });
 		await new Promise(resolve => setTimeout(resolve, 50));
-		expect(entries.at(-1)).toEqual({ version: 1, type: 'end', outcome: 'cancelled', by: 'abort' });
+		expect(entries.at(-1)).toEqual({ version: 2, type: 'end', outcome: 'cancelled', by: 'abort' });
 	});
 
 	it('ends a cancelled run at once even when its record never settles an entry', async () => {

@@ -235,7 +235,7 @@ function recordedOptions(options: RunOptions, recorder: RunRecorder): RunOptions
 		onProgress: (event: ProgressEvent) => {
 			// What the consumer could not narrate never reaches the record either.
 			onProgress?.(event);
-			recorder.push({ version: 1, type: 'progress', event });
+			recorder.push({ version: 2, type: 'progress', event });
 		},
 	};
 	if (ask) recorded.ask = recordedAsker(ask, recorder);
@@ -253,14 +253,14 @@ function recordedAsker(ask: Asker, recorder: RunRecorder): Asker {
 		// Read before anything is awaited: it belongs to the call that is asking.
 		const origin = origins.getStore() ?? {};
 		const id = recorder.id();
-		recorder.push({ version: 1, type: 'question', id, questions, origin });
+		recorder.push({ version: 2, type: 'question', id, questions, origin });
 		await recorder.flush(signal);
 		const answers = await ask(questions, signal);
 		// An answer the agent will not take, given after a cancellation or of the wrong shape, is
 		// not one: the agent ends the run as it does today.
 		const read = signal.aborted ? undefined : readAnswers(answers, questions);
 		if (!read) return answers;
-		recorder.push({ version: 1, type: 'answer', id, answers: [...read] });
+		recorder.push({ version: 2, type: 'answer', id, answers: [...read] });
 		await recorder.flush(signal);
 		return answers;
 	};
@@ -271,7 +271,7 @@ function recordedApprover(approve: Approver, recorder: RunRecorder): Approver {
 	return async (request, signal) => {
 		const origin = origins.getStore() ?? {};
 		const id = recorder.id();
-		recorder.push({ version: 1, type: 'approvalRequest', id, request, origin });
+		recorder.push({ version: 2, type: 'approvalRequest', id, request, origin });
 		await recorder.flush(signal);
 		const answer = await approve(request, signal);
 		if (signal.aborted) return answer;
@@ -282,7 +282,7 @@ function recordedApprover(approve: Approver, recorder: RunRecorder): Approver {
 			// The agent refuses it, and ends the run, as it does today.
 			return answer;
 		}
-		recorder.push({ version: 1, type: 'approvalDecision', id, decision });
+		recorder.push({ version: 2, type: 'approvalDecision', id, decision });
 		await recorder.flush(signal);
 		return answer;
 	};
@@ -331,9 +331,9 @@ const isTimeout = (reason: unknown) =>
 function endOf(error: unknown, signal: AbortSignal): RunEntry {
 	if (isAbortError(error)) {
 		const timedOut = isTimeout(error) || (signal.aborted && isTimeout(signal.reason));
-		return { version: 1, type: 'end', outcome: 'cancelled', by: timedOut ? 'timeout' : 'abort' };
+		return { version: 2, type: 'end', outcome: 'cancelled', by: timedOut ? 'timeout' : 'abort' };
 	}
-	return { version: 1, type: 'end', outcome: 'failed', failure: recordedFailureOf(error) };
+	return { version: 2, type: 'end', outcome: 'failed', failure: recordedFailureOf(error) };
 }
 
 /**
@@ -396,7 +396,7 @@ export class RecordingAgent implements Agent {
 		}
 
 		try {
-			recorder.push({ version: 1, type: 'end', outcome: 'completed', response });
+			recorder.push({ version: 2, type: 'end', outcome: 'completed', response });
 			await recorder.flush(options.signal);
 		} catch (error) {
 			// Cancelled while the record still takes the end of a run that completed: the run did

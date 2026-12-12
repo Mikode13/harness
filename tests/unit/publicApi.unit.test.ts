@@ -112,6 +112,7 @@ describe('public API', () => {
 			'createLLMAgent',
 			'createLLMOrchestrator',
 			'createOrchestrator',
+			'createRouter',
 			'createWorkflow',
 			'createWorkspace',
 			'createWorkspaceTools',

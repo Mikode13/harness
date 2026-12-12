@@ -34,6 +34,7 @@ src/tools/          what an agent can run: Tool, defineTool, the repository tool
 src/factory/        createAgent, createOrchestrator and their model-API pair, the only public way to build agents
 src/orchestration/  planner -> executor -> reviewer, in phases on a workflow or in rounds, then the commit
 src/workflow/       stages of the consumer's agents, each answer validated before its transition
+src/routing/        the router: which of the consumer's agents and workflows runs a request
 src/recovery/       what a writing run changed, recorded outside the repository so it can be undone
 src/retry/          the retry decorator
 src/shared/         ports, helpers and the failure contract used across modules
@@ -274,6 +275,17 @@ agent each stage creates once per run, asks again when an answer is not JSON or 
 `Validator` rejects it, runs a code stage once, and passes only the transition's `input` to
 the next stage.
 
+### `src/routing/`
+
+`Route`, an agent or workflow the router may run with its name and description; `RouteDecider`,
+the port that judges a request against the routes, returning `RouteJudgement`, a probability for
+each route and for `none`, and, with earlier exchanges, for each one the request continues;
+`RouterAgent` (internal), which runs the route the judgement makes likeliest, or none, and keeps
+the requests it routed with their answers; and `decide`, the policy it applies, which the evals
+run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
+questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
+`RecordingAgent` outermost and defaults the decider to Jev.
+
 ### `src/recovery/`
 
 The recovery store: `RecoveryStore`, the `RunJournal` of one writing run, and
@@ -440,7 +452,9 @@ builds it. `src/workflow/` depends only on `src/agent/` and `src/shared/`: a sta
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
-`createLLMOrchestrator`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
+`createLLMOrchestrator`, `createRouter` with its `CreateRouterOptions` and the `Route`,
+`RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
+type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
 `CommitReport`, `RepositoryCommit` and `MadeCommit` types of `AgentResponse.commits`, the
 `PhaseResult`, `Verification`, `CheckResult` and `CheckStatus` types of `AgentResponse.phases`
@@ -631,6 +645,17 @@ consumer's `onProgress`. On a `RecoverableError` the decorator calls the engine 
 previous failure appended to the original prompt — an attempt that failed before the provider
 registered the turn left no session that remembers it. On exhaustion it throws
 `UnrecoverableError`.
+
+**A routed turn.** `createRouter` returns a `RecordingAgent` around a `RouterAgent`. Its run
+asks its `RouteDecider` once, with the request, the latest eight requests it routed and their
+answers, and the routes' names and descriptions. When two earlier requests are both likely and
+neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
+like any other, and asks the decider again with the chosen request alone; without `ask` it ends
+as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
+Otherwise it runs the likeliest route with the run's options and no `onRecord`, since its own
+record holds the run, and returns the route's response with `route` and the whole run's
+`duration`. A decider's failure ends the run before any route runs; one a consumer's decider
+throws unclassified is an `UnrecoverableError`.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`
 rounds of planner → executor → reviewer; `createLLMOrchestrator`'s phased turn follows. The
