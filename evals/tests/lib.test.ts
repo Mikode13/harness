@@ -594,6 +594,29 @@ describe("the router's scoring", () => {
 		});
 	});
 
+	it('sends the interview to its workflow when the catalog has it, and to none when it does not', async () => {
+		const mixed = catalogs['coding-and-interviews'] ?? [];
+		const judge: RouteDecider = {
+			judge: ({ routes }) =>
+				Promise.resolve({
+					routes: Object.fromEntries<number>([
+						...routes.map(({ name }): [string, number] => [
+							name,
+							name === 'interview-analysis' ? 0.9 : 0.02,
+						]),
+						['none', routes.some(({ name }) => name === 'interview-analysis') ? 0.02 : 0.9],
+					]),
+				}),
+		};
+
+		expect(
+			await scoreRouterCase(caseOf('interview-with-capability'), mixed, judge, signal),
+		).toMatchObject({ correct: true, choice: { route: 'interview-analysis' } });
+		expect(
+			await scoreRouterCase(caseOf('interview-without-capability'), catalog, judge, signal),
+		).toMatchObject({ correct: true, choice: { decision: 'not_applicable' } });
+	});
+
 	it('takes a question with one option per job as right, and going on without asking as a miss', async () => {
 		const routes = { explain: 0, fix: 0.9, 'code-workflow': 0.1, review: 0, none: 0 };
 		const each = caseOf('continue-two-jobs');

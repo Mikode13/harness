@@ -83,6 +83,7 @@ import type {
 	WorkflowStageDefinition,
 	WorkflowStageName,
 	WorkflowStageReport,
+	WorkflowAsAgentOptions,
 	WorkflowTransition,
 	Workspace,
 	WorkspaceOptions,
@@ -137,6 +138,7 @@ describe('public API', () => {
 			'llmReasoningEfforts',
 			'rememberApprovals',
 			'runRecordVersion',
+			'workflowAsAgent',
 		]);
 	});
 
@@ -227,6 +229,7 @@ describe('public API', () => {
 				WorkflowStageDefinition<{ a: string }, 'a', unknown, unknown>,
 				WorkflowStageName<{ a: string }>,
 				WorkflowStageReport,
+				WorkflowAsAgentOptions<string, string>,
 				WorkflowTransition<{ a: string }, unknown>,
 				Workspace,
 				WorkspaceOptions,

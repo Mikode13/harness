@@ -270,7 +270,9 @@ whose changes the history does not record, so it neither commits nor verifies.
 `WorkflowTransition`, whose `go` is typed against the workflow's map of stage inputs;
 `WorkflowStage` and `defineWorkflowStages`, which binds stages to that map, and its `code`,
 which binds a `WorkflowCodeStage` that runs code with the run's options instead of an agent;
-`WorkflowResult`; and `WorkflowRunner` (internal), which runs one stage at a time with an
+`WorkflowResult`; `workflowAsAgent`, which runs a workflow as an `Agent`, its input built from
+the request and its result rendered as the answer, so a router can route to it; and
+`WorkflowRunner` (internal), which runs one stage at a time with an
 agent each stage creates once per run, asks again when an answer is not JSON or its
 `Validator` rejects it, runs a code stage once, and passes only the transition's `input` to
 the next stage.
@@ -454,7 +456,7 @@ and `src/shared/`: a route is an `Agent`, whatever builds it, and only its infra
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
-`createLLMOrchestrator`, `createRouter` with its `CreateRouterOptions` and the `Route`,
+`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions` and the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the

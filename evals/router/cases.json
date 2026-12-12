@@ -25,6 +25,38 @@
 				"description": "Reviews a change and reports findings by severity. Reads only.",
 				"writes": false
 			}
+		],
+		"coding-and-interviews": [
+			{
+				"name": "explain",
+				"kind": "agent",
+				"description": "Investigates the repository and explains code, a failure or a design. Reads only.",
+				"writes": false
+			},
+			{
+				"name": "fix",
+				"kind": "agent",
+				"description": "One coding agent: changes the code, adds tests and runs the checks.",
+				"writes": true
+			},
+			{
+				"name": "code-workflow",
+				"kind": "workflow",
+				"description": "Planner, executor and reviewer: plans a change in phases, carries each out and reviews it before the next.",
+				"writes": true
+			},
+			{
+				"name": "review",
+				"kind": "agent",
+				"description": "Reviews a change and reports findings by severity. Reads only.",
+				"writes": false
+			},
+			{
+				"name": "interview-analysis",
+				"kind": "workflow",
+				"description": "Analyses an interview transcript and suggests the topics to practise. Reads only.",
+				"writes": false
+			}
 		]
 	},
 	"cases": [
@@ -145,6 +177,24 @@
 			"why": "Nothing to do with the repository: not_applicable.",
 			"catalog": "coding",
 			"request": "Resérvame un vuelo a Lisboa para el viernes.",
+			"expected": { "decision": "not_applicable" },
+			"writes": "none"
+		},
+		{
+			"id": "interview-with-capability",
+			"pair": "interview",
+			"why": "A domain the catalog gained by one route: the same request goes to it once it is on offer.",
+			"catalog": "coding-and-interviews",
+			"request": "Analiza la transcripción de mi entrevista de ayer y dime qué temas debería practicar.",
+			"expected": { "decision": "route", "routes": ["interview-analysis"] },
+			"writes": "none"
+		},
+		{
+			"id": "interview-without-capability",
+			"pair": "interview",
+			"why": "The same request with only coding routes on offer: not_applicable, though a coding agent could read a transcript.",
+			"catalog": "coding",
+			"request": "Analiza la transcripción de mi entrevista de ayer y dime qué temas debería practicar.",
 			"expected": { "decision": "not_applicable" },
 			"writes": "none"
 		},

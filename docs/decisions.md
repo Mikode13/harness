@@ -3588,3 +3588,8 @@ continues, with `new`, and words its own question to the user from the earlier r
   tokens are its route's.
 - The router keeps its conversation in memory: it takes no snapshot, and a new router starts
   with no earlier requests.
+- A route is an `Agent`. A workflow of `createWorkflow`, whose run gives a typed result, becomes
+  one through `workflowAsAgent`, which builds its input from the request and renders its result,
+  stopped or completed, as the answer the router keeps. The maintainer asked for it on
+  [#193](https://github.com/Mikode13/harness/pull/193#issuecomment-7657274811); discovering,
+  composing and saving workflows at run time is #194.

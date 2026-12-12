@@ -133,6 +133,7 @@ export {
 } from './recovery/domain/recoveryStore.ts';
 export { HistoryExpiredError, UnknownRunError } from './recovery/domain/runTree.ts';
 export { createWorkflow } from './factory/infrastructure/workflowFactory.ts';
+export { workflowAsAgent, type WorkflowAsAgentOptions } from './workflow/domain/workflowAsAgent.ts';
 export { createRouter, type CreateRouterOptions } from './factory/infrastructure/routerFactory.ts';
 export type {
 	Route,

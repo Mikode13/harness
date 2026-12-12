@@ -381,6 +381,21 @@ const { response, route } = await router.run('Why does the parser test fail?', {
 
 - Pass only the routes this environment and its user can run: the router never checks
   credentials.
+- A workflow of `createWorkflow` is a route through `workflowAsAgent`, which runs it on the
+  request and answers with its result. One that takes and gives text needs nothing more; for
+  others, `input` builds the workflow's input from the request and `answer` renders its result,
+  told whether a stage `stopped` the run or it `completed`. The workflow's tokens, duration, run
+  and session pass through, and the run's options reach it as they are:
+
+  ```ts
+  const interviews = workflowAsAgent(analyse, {
+  	input: request => ({ transcript: request }),
+  	answer: (topics, status) =>
+  		status === 'stopped' ? topics.reason : `Practise: ${topics.list.join(', ')}`,
+  });
+  // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
+  ```
+
 - `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when no route can do what the
   request asks: the run completes with an empty `response`, and nothing runs.
 - The router keeps the requests it routed and what each answered. When a request continues one
