@@ -78,9 +78,11 @@ describe('workflowAsAgent', () => {
 });
 
 describe('a workflow as a route', () => {
-	it('runs only the chosen workflow, and the next request sees its answer', async () => {
+	it("runs only the chosen workflow, and a follow-up gets its answer and no other job's", async () => {
 		const { workflow, inputs } = interviewWorkflow();
-		const coding = vi.fn<Agent['run']>(() => Promise.resolve({ response: 'Fixed.', duration: 0 }));
+		const coding = vi.fn<Agent['run']>(() =>
+			Promise.resolve({ response: 'Renamed the parser module.', duration: 0 }),
+		);
 		const asked: RouteQuestion[] = [];
 		const router = createRouter({
 			routes: [
@@ -94,8 +96,17 @@ describe('a workflow as a route', () => {
 			decider: {
 				judge: question => {
 					asked.push(question);
+					const renaming = question.request.startsWith('Rename');
+					const earlier = question.earlier.map(({ route }) =>
+						!renaming && route === 'interview-analysis' ? 1 : 0,
+					);
 					return Promise.resolve({
-						routes: { fix: 0.05, 'interview-analysis': 0.9, none: 0.05 },
+						routes: renaming
+							? { fix: 0.9, 'interview-analysis': 0.05, none: 0.05 }
+							: { fix: 0.05, 'interview-analysis': 0.9, none: 0.05 },
+						...(earlier.length > 0
+							? { continues: { earlier, fresh: earlier.includes(1) ? 0 : 1 } }
+							: {}),
 					});
 				},
 			},
@@ -103,19 +114,29 @@ describe('a workflow as a route', () => {
 		});
 
 		const first = await router.run('Analyse my interview.', { signal });
-		await router.run('What should I practise first?', { signal });
+		await router.run('Rename the parser module.', { signal });
+		const followUp = await router.run('What should I practise first?', { signal });
 
 		expect(first).toMatchObject({
 			response: 'Practise system design and estimation.',
 			route: { decision: 'route', route: 'interview-analysis' },
 		});
-		expect(coding).not.toHaveBeenCalled();
+		expect(followUp.route).toMatchObject({ route: 'interview-analysis', asked: false });
+		expect(coding).toHaveBeenCalledTimes(1);
 		expect(inputs).toHaveLength(2);
-		expect(asked[1]?.earlier).toEqual([
+		expect(inputs[1]).toContain('What should I practise first?');
+		expect(inputs[1]).toContain('Practise system design and estimation.');
+		expect(inputs[1]).not.toContain('Renamed the parser module.');
+		expect(asked[2]?.earlier).toEqual([
 			{
 				request: 'Analyse my interview.',
 				answer: 'Practise system design and estimation.',
 				route: 'interview-analysis',
+			},
+			{
+				request: 'Rename the parser module.',
+				answer: 'Renamed the parser module.',
+				route: 'fix',
 			},
 		]);
 	});

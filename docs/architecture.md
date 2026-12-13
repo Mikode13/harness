@@ -662,9 +662,11 @@ as `not_applicable`. `none` as the likeliest outcome ends the run completed, wit
 Otherwise it runs the likeliest route with the run's options, its session, the one they name
 or the router's own, and no `onRecord`, since its own
 record holds the run, and returns the route's response with `route` and the whole run's
-`duration`. It keeps a request that continues an earlier one with the request that started its
-job, not with the whole chain, so continuing one job neither grows the prompt nor hides the
-job. A decider's failure ends the run before any route runs; one a consumer's decider
+`duration`. A request that continues an earlier one reaches the route with that exchange's
+request and its answer, cut to 2,000 characters and quoted as context, so a route that keeps no
+conversation, such as a workflow, has what the request builds on. The router keeps the request
+with the one that started its job, without the answer, not with the whole chain, so continuing
+one job neither grows the prompt nor hides the job. A decider's failure ends the run before any route runs; one a consumer's decider
 throws unclassified is an `UnrecoverableError`.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`

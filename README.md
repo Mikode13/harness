@@ -81,7 +81,8 @@ persistent conversation service.
 - **A router** (`createRouter`): an agent that chooses, for each request, which of the agents
   and workflows you give it runs it, or that none can, and says what it chose and how
   confident it was in `AgentResponse.route`. It asks which earlier request a request continues
-  when two are both likely. It decides with Jev, TypeSafe AI's model of typed answers, by
+  when two are both likely, and passes that request and its answer to the route as context. It
+  decides with Jev, TypeSafe AI's model of typed answers, by
   default.
 - **Progress events**: engines report activity through a typed `ProgressEvent`
   callback, separate from the final response, so a caller decides how to render activity
