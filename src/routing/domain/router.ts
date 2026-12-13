@@ -214,12 +214,10 @@ export async function decide(
 		// An answer in the user's own words is judged against the requests the question offered, so
 		// one the words name reaches the route as a chosen option would. It is not asked again.
 		const words = `${question.request}\n\nThe user adds: ${asked.words}`;
-		const again = await judge(
-			{ ...question, request: words, earlier: continued.likely },
-			decider,
-			signal,
-		);
-		const named = continuation(continued.likely, again);
+		// The offered requests, oldest first, as a decider reads every question's earlier ones.
+		const offered = question.earlier.filter(exchange => continued.likely.includes(exchange));
+		const again = await judge({ ...question, request: words, earlier: offered }, decider, signal);
+		const named = continuation(offered, again);
 		const exchange = named.kind === 'clear' ? named.exchange : undefined;
 		return {
 			choice: askedChoice(chooseRoute(again, names)),

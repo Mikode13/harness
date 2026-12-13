@@ -189,12 +189,12 @@ describe('createRouter', () => {
 		expect(fix.prompts).toHaveLength(2);
 	});
 
-	it('judges an answer in words against the requests it offered, and passes the one they name', async () => {
+	it('judges an answer in words against the requests it offered, oldest first, and passes the one they name', async () => {
 		const { fix, list } = routes();
 		const { decider, asked } = scripted(
 			toFix,
 			toFix,
-			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			{ routes: toFix.routes, continues: { earlier: [0.4, 0.45], fresh: 0.15 } },
 			{ routes: toFix.routes, continues: { earlier: [0.05, 0.92], fresh: 0.03 } },
 		);
 		const router = createRouter({ routes: list, decider, logger: logger() });
