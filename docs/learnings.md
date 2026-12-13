@@ -833,3 +833,72 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
   cost and quality where they were; the comparison's verdict was inconclusive.
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
+
+## The router's thresholds on Jev (2026-12-13)
+
+The maintainer ran `pnpm run evals:router -- --held-out` with Jev deciding, one call a case and
+no route run. It set the thresholds in
+[a router chooses the route, and says so in the response](decisions.md#a-router-chooses-the-route-and-says-so-in-the-response).
+
+### Jev ranks the jobs right, and is less sure than the first thresholds asked
+
+- **What happened:** 15 of 17 cases were right. Every case that expected a route or
+  `not_applicable` was right; both cases that expected a question, two jobs open and a request
+  that names neither, went on without asking.
+- **Evidence:**
+  - `continue-two-jobs`: the earlier requests got 0.62 and 0.10, a fresh request 0.28.
+  - `held-out-continue-tests`: 0.57 and 0.23, a fresh request 0.20.
+  - `continue-one-job`, the same words with one job open: 0.99, a fresh request 0.01.
+  - With the router going on when the likeliest was at least 0.6 or the second under 0.25, the
+    first case went on for its likeliest and the second for its second's shortfall.
+- **What changed:** the router goes on without asking when the likeliest earlier request is at
+  least 0.9, or no other is at least 0.1, which makes both cases ask and leaves the single job
+  unasked. The second job's 0.10 sits on the threshold, and no case had two jobs open with a
+  request that names one, so `named-job-readme` and `named-job-parser` were added to show
+  whether the lower threshold asks where it should not. The thresholds are measured on one run
+  of Jev; another decider may need its own.
+
+### The new thresholds ask where they should, and a guard case expected a route there is none for
+
+- **What happened:** the run with 0.9 and 0.1 got 18 of 19 right. Both cases that expect a
+  question asked it, and neither request that names its job did.
+- **Evidence:**
+  - `continue-two-jobs` gave 0.62 and 0.10 again, `held-out-continue-tests` 0.52 and 0.26.
+  - `named-job-readme` gave the README 1 and the parser 0, `named-job-parser` the reverse.
+  - `named-job-readme` expected `fix` and got `not_applicable`, `none` at 0.65: no route on offer
+    describes translating a README, and `fix` changes code.
+- **What changed:** `named-job-readme` expects `not_applicable`. The case was wrong, not the
+  router.
+
+### Four runs put the thresholds between the cases instead of on them
+
+- **What happened:** two more runs at 0.9 and 0.1 got every case right, and Jev gave each case
+  nearly the same probabilities every time, which left the second threshold with no margin.
+- **Evidence:**
+  - `continue-two-jobs`, in four runs: the likeliest 0.61 to 0.65, the second 0.10 or 0.11.
+  - `held-out-continue-tests`: 0.52 to 0.57, and 0.22 to 0.26.
+  - Where the request names its job or one job is open, the likeliest got 0.99 or 1 and the
+    other 0.
+- **What changed:** the router goes on without asking at 0.8 and 0.05, midway between the cases
+  that ask and those that do not, a margin of about 0.18 and 0.05 on each side. Nothing yet
+  measured the space between: `hinted-job-parser` and `hinted-job-readme` point at one of two
+  jobs without naming it, to show whether 0.05 asks where it should not.
+
+### Pointing at a job leaves the router sure of the job, and unsure of the route
+
+- **What happened:** the first run at 0.8 and 0.05 with the hinted cases got 20 of 21 right. No
+  case asked where it should not; `hinted-job-readme` ran a route where none fits.
+- **Evidence:**
+  - `hinted-job-parser` gave the parser 1 and the README 0, `hinted-job-readme` 0.02 and 0.97:
+    pointing at a job without naming it is as clear to Jev as naming it.
+  - `continue-two-jobs` gave 0.59 and 0.11 and asked, `held-out-continue-tests` 0.57 and 0.26.
+  - `hinted-job-readme` judged `code-workflow` 0.36, `fix` 0.32 and `none` 0.31, and ran
+    `code-workflow`; `named-job-readme`, which names the translation, judged `none` 0.66.
+- **What it means:** the thresholds hold, with no case between them yet. The miss is in the
+  route, not in the question: where the request does not say what the job is, Jev spreads the
+  routes evenly and the likeliest wins by 0.04. In a session the router does not keep a request
+  no route ran, so a README translation would not be an earlier request to continue; the case
+  holds in an eval's context only.
+- **What changed:** nothing in the router. The maintainer took the result for the MVP:
+  `hinted-job-readme` stays, as a known failure of Jev's, to compare later deciders on, and the
+  router gets no minimum confidence for a route until enough examples justify one.
