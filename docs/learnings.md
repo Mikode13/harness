@@ -883,3 +883,19 @@ no route run. It set the thresholds in
   that ask and those that do not, a margin of about 0.18 and 0.05 on each side. Nothing yet
   measured the space between: `hinted-job-parser` and `hinted-job-readme` point at one of two
   jobs without naming it, to show whether 0.05 asks where it should not.
+
+### Pointing at a job leaves the router sure of the job, and unsure of the route
+
+- **What happened:** the first run at 0.8 and 0.05 with the hinted cases got 20 of 21 right. No
+  case asked where it should not; `hinted-job-readme` ran a route where none fits.
+- **Evidence:**
+  - `hinted-job-parser` gave the parser 1 and the README 0, `hinted-job-readme` 0.02 and 0.97:
+    pointing at a job without naming it is as clear to Jev as naming it.
+  - `continue-two-jobs` gave 0.59 and 0.11 and asked, `held-out-continue-tests` 0.57 and 0.26.
+  - `hinted-job-readme` judged `code-workflow` 0.36, `fix` 0.32 and `none` 0.31, and ran
+    `code-workflow`; `named-job-readme`, which names the translation, judged `none` 0.66.
+- **What it means:** the thresholds hold, with no case between them yet. The miss is in the
+  route, not in the question: where the request does not say what the job is, Jev spreads the
+  routes evenly and the likeliest wins by 0.04. In a session the router does not keep a request
+  no route ran, so a README translation would not be an earlier request to continue; the case
+  holds in an eval's context only.

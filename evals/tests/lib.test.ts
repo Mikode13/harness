@@ -633,6 +633,21 @@ describe("the router's scoring", () => {
 		expect(clear).toMatchObject({ correct: false, choice: { asked: false } });
 	});
 
+	it('takes a question before not_applicable as a miss', async () => {
+		const each = caseOf('hinted-job-readme');
+		const toNone = { explain: 0, fix: 0, 'code-workflow': 0, review: 0, none: 1 };
+
+		const clear = await scoreRouterCase(each, catalog, always(toNone, [0.02, 0.97]), signal);
+		const asked = await scoreRouterCase(each, catalog, always(toNone, [0.45, 0.4]), signal);
+
+		expect(clear).toMatchObject({ correct: true, choice: { decision: 'not_applicable' } });
+		expect(asked).toMatchObject({
+			correct: false,
+			asked: { options: [{}, {}] },
+			choice: { decision: 'not_applicable', reason: 'no_route' },
+		});
+	});
+
 	it('judges the outcome by the chosen job, whichever order the options come in', async () => {
 		const each = caseOf('continue-two-jobs');
 		const toWorkflow = { explain: 0, fix: 0, 'code-workflow': 1, review: 0, none: 0 };

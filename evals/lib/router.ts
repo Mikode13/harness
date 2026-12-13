@@ -173,7 +173,8 @@ export function exchangesOf(context: RouteCase['context']): RoutedExchange[] {
  * Decides one case with the router's policy, without running the route. A question is answered
  * with its first option, and a case that expects one is right when the router asked with as many
  * options as the case has jobs, then decided what the job that option names accepts. A route case is right when the router chose, without asking, one
- * of the routes it accepts; a `not_applicable` case, when it ran no route because none fits.
+ * of the routes it accepts; a `not_applicable` case, when, without asking, it ran no route
+ * because none fits.
  */
 export async function scoreRouterCase(
 	each: RouteCase,
@@ -219,7 +220,7 @@ export async function scoreRouterCase(
 					? choice.decision === 'route' && chosen.routes.includes(choice.route)
 					: choice.decision === 'not_applicable' && choice.reason === 'no_route')
 			: expected.decision === 'not_applicable'
-				? choice.decision === 'not_applicable' && choice.reason === 'no_route'
+				? !asked && choice.decision === 'not_applicable' && choice.reason === 'no_route'
 				: choice.decision === 'route' && !choice.asked && expected.routes.includes(choice.route);
 	return {
 		id: each.id,

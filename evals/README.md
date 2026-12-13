@@ -217,7 +217,7 @@ that the cases hold together, and that they are scored as below.
 the route: one call a case, two when it asks, billed to `TYPESAFE_API_KEY`. `-- --held-out` adds the
 held-out cases. A question is answered with its first option. A case is right when the router
 chose one of its routes without asking, asked with one option per job and then decided what the
-job that option names accepts, or ran no route because none fits. An ask case lists one job per
+job that option names accepts, or, without asking, ran no route because none fits. An ask case lists one job per
 earlier request, in order, so the option chosen is tied to its job, not to whichever job happens to
 accept the route. Each line shows the decision, its confidence and its
 seconds, and, for a case with earlier requests, how likely the decider found each one and a new
