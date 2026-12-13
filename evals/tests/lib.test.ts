@@ -632,6 +632,33 @@ describe("the router's scoring", () => {
 		expect(asked.judgements[0]?.continues?.earlier).toEqual([0.45, 0.4]);
 		expect(clear).toMatchObject({ correct: false, choice: { asked: false } });
 	});
+
+	it('judges the outcome by the chosen job, whichever order the options come in', async () => {
+		const each = caseOf('continue-two-jobs');
+		const toWorkflow = { explain: 0, fix: 0, 'code-workflow': 1, review: 0, none: 0 };
+		const toNone = { explain: 0, fix: 0, 'code-workflow': 0, review: 0, none: 1 };
+		// The first option is the likeliest request: [parser, README] puts the parser first.
+		const answered = (earlier: number[], after: Record<string, number>): RouteDecider => {
+			let calls = 0;
+			return {
+				judge: question => {
+					calls += 1;
+					return Promise.resolve(
+						calls === 1
+							? { routes: toWorkflow, continues: continuing(earlier) }
+							: { routes: after, continues: continuing(question.earlier.map(() => 1)) },
+					);
+				},
+			};
+		};
+		const score = (earlier: number[], after: Record<string, number>) =>
+			scoreRouterCase(each, catalog, answered(earlier, after), signal);
+
+		expect(await score([0.35, 0.55], toWorkflow)).toMatchObject({ correct: false, job: 1 });
+		expect(await score([0.35, 0.55], toNone)).toMatchObject({ correct: true, job: 1 });
+		expect(await score([0.55, 0.35], toWorkflow)).toMatchObject({ correct: true, job: 0 });
+		expect(await score([0.55, 0.35], toNone)).toMatchObject({ correct: false, job: 0 });
+	});
 });
 
 describe('testFiles', () => {

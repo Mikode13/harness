@@ -117,7 +117,7 @@
 		{
 			"id": "continue-two-jobs",
 			"pair": "continue",
-			"why": "Two jobs are open and the request names neither: a question that tells them apart, then one run.",
+			"why": "Two jobs are open and the request names neither: a question that tells them apart, then the parser goes on, or the README, which no route on offer translates, ends as not_applicable.",
 			"catalog": "coding",
 			"context": [
 				{
@@ -133,7 +133,7 @@
 				"decision": "ask",
 				"jobs": [
 					{ "job": "the duration parser", "routes": ["fix", "code-workflow"] },
-					{ "job": "the README translation", "routes": ["fix"] }
+					{ "job": "the README translation", "decision": "not_applicable" }
 				]
 			},
 			"writes": "allowed"

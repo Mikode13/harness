@@ -31,12 +31,19 @@ const decision = z.discriminatedUnion('decision', [
 	z.strictObject({ decision: z.literal('route'), routes: z.array(z.string()).min(1) }),
 	/**
 	 * The request fits more than one job: the router asks a question that tells them apart, and
-	 * once answered, starts one run, on a route of the job chosen.
+	 * once answered, decides for the job chosen. The jobs are the context's user messages, in
+	 * order; each says what is right for it: one of its routes, or, where no route on offer does
+	 * that job, `not_applicable`.
 	 */
 	z.strictObject({
 		decision: z.literal('ask'),
 		jobs: z
-			.array(z.strictObject({ job: z.string().min(1), routes: z.array(z.string()).min(1) }))
+			.array(
+				z.union([
+					z.strictObject({ job: z.string().min(1), routes: z.array(z.string()).min(1) }),
+					z.strictObject({ job: z.string().min(1), decision: z.literal('not_applicable') }),
+				]),
+			)
 			.min(2),
 	}),
 	/** No route on offer fits: the router says so, and nothing runs after it. */
@@ -100,8 +107,16 @@ export function problemsOf({ catalogs, cases }: RouterCases): string[] {
 			each.expected.decision === 'route'
 				? each.expected.routes
 				: each.expected.decision === 'ask'
-					? each.expected.jobs.flatMap(job => job.routes)
+					? each.expected.jobs.flatMap(job => ('routes' in job ? job.routes : []))
 					: [];
+		if (each.expected.decision === 'ask') {
+			const requests = exchangesOf(each.context).length;
+			if (each.expected.jobs.length !== requests) {
+				problems.push(
+					`${each.id} lists ${String(each.expected.jobs.length)} jobs for ${String(requests)} earlier requests`,
+				);
+			}
+		}
 		for (const name of named) {
 			const found = catalog.find(candidate => candidate.name === name);
 			if (found === undefined)
@@ -132,6 +147,8 @@ export interface RouterCaseResult {
 	choice: RouteChoice;
 	/** The question it asked first, when it asked one. */
 	asked?: UserQuestion;
+	/** Which of the case's jobs the answer chose, counted from 0, when the router asked. */
+	job?: number;
 	/** What the decider judged, each call in order: the routes' probabilities, and the earlier requests'. */
 	judgements: RouteJudgement[];
 	correct: boolean;
@@ -155,7 +172,7 @@ export function exchangesOf(context: RouteCase['context']): RoutedExchange[] {
 /**
  * Decides one case with the router's policy, without running the route. A question is answered
  * with its first option, and a case that expects one is right when the router asked with as many
- * options as the case has jobs, then chose a route one of the jobs accepts. A route case is right when the router chose, without asking, one
+ * options as the case has jobs, then decided what the job that option names accepts. A route case is right when the router chose, without asking, one
  * of the routes it accepts; a `not_applicable` case, when it ran no route because none fits.
  */
 export async function scoreRouterCase(
@@ -174,10 +191,11 @@ export async function scoreRouterCase(
 		},
 	};
 	const started = performance.now();
-	const { choice } = await decide(
+	const earlier = exchangesOf(each.context);
+	const { choice, continues } = await decide(
 		{
 			request: each.request,
-			earlier: exchangesOf(each.context),
+			earlier,
 			routes: catalog.map(({ name, description }) => ({ name, description })),
 		},
 		recorded,
@@ -191,11 +209,15 @@ export async function scoreRouterCase(
 	);
 	const seconds = (performance.now() - started) / 1000;
 	const { expected } = each;
+	const job = asked && continues ? earlier.indexOf(continues) : -1;
+	const chosen = expected.decision === 'ask' ? expected.jobs[job] : undefined;
 	const correct =
 		expected.decision === 'ask'
 			? asked?.options.length === expected.jobs.length &&
-				choice.decision === 'route' &&
-				expected.jobs.some(job => job.routes.includes(choice.route))
+				chosen !== undefined &&
+				('routes' in chosen
+					? choice.decision === 'route' && chosen.routes.includes(choice.route)
+					: choice.decision === 'not_applicable' && choice.reason === 'no_route')
 			: expected.decision === 'not_applicable'
 				? choice.decision === 'not_applicable' && choice.reason === 'no_route'
 				: choice.decision === 'route' && !choice.asked && expected.routes.includes(choice.route);
@@ -205,6 +227,7 @@ export async function scoreRouterCase(
 		expected: expected.decision,
 		choice,
 		...(asked ? { asked } : {}),
+		...(job >= 0 ? { job } : {}),
 		judgements,
 		correct,
 		seconds,
