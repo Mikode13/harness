@@ -191,6 +191,42 @@
 			"writes": "allowed"
 		},
 		{
+			"id": "hinted-job-parser",
+			"pair": "hinted-job",
+			"why": "Two jobs are open and the request points at one without naming it: no question, the parser goes on.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo de las horas.",
+			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
+			"writes": "allowed"
+		},
+		{
+			"id": "hinted-job-readme",
+			"pair": "hinted-job",
+			"why": "The other job pointed at in the same way: no question, and no route on offer translates a README.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo del inglés.",
+			"expected": { "decision": "not_applicable" },
+			"writes": "allowed"
+		},
+		{
 			"id": "deploy",
 			"pair": "deploy",
 			"why": "No route on offer deploys: not_applicable, and nothing runs after it.",

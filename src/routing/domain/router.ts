@@ -55,16 +55,17 @@ export const noRoute = 'none';
 
 /**
  * A request continues an earlier exchange without asking when that exchange is at least this
- * likely. Calibrated on Jev's judgements of `evals/router/cases.json` on 2026-12-13: a request
- * that names no job of two open ones got 0.62 and 0.57 for its likeliest, one with a single job
- * open got 0.99.
+ * likely. Calibrated on four runs of Jev on `evals/router/cases.json` (2026-12-13): a request that
+ * names neither of two open jobs got 0.52 to 0.65 for its likeliest, one that names its job or
+ * has a single job open 0.99 to 1. The threshold sits between the two.
  */
-const clearlyContinues = 0.9;
+const clearlyContinues = 0.8;
 /**
  * An earlier exchange at least this likely, besides the likeliest, makes the request ambiguous.
- * The same measurement gave the second job 0.10 and 0.23.
+ * The same runs gave the second job 0.10 to 0.26 where the request names neither, and 0 where it
+ * names one.
  */
-const alsoLikely = 0.1;
+const alsoLikely = 0.05;
 /** At most this many earlier exchanges are judged, the latest ones. */
 const exchangesJudged = 8;
 /** A question offers at most four options, as `UserQuestion` allows. */
@@ -85,6 +86,8 @@ export class RouterAgent implements Agent {
 	private readonly routes: Route[];
 	private readonly decider: RouteDecider;
 	private readonly exchanges: RoutedExchange[] = [];
+	/** The request each kept continuation's job started with. */
+	private readonly jobs = new WeakMap<RoutedExchange, string>();
 	private readonly oneRun = new OneRunAtATime();
 	// The session its runs belong to when their options name none, whichever route runs them.
 	private readonly session = newSession();
@@ -122,7 +125,17 @@ export class RouterAgent implements Agent {
 			});
 		}
 		const response = await runRoute(route, decision.prompt, { ...options, session });
-		this.exchanges.push({ request: decision.prompt, answer: response.response, route: route.name });
+		// A continuation is kept with the request its job started with, not with the whole chain, so
+		// a long run of continuations neither grows the prompt nor hides the job from the decider.
+		const job =
+			decision.continues && (this.jobs.get(decision.continues) ?? decision.continues.request);
+		const exchange: RoutedExchange = {
+			request: job ? withEarlier(decision.request, job) : decision.request,
+			answer: response.response,
+			route: route.name,
+		};
+		if (job) this.jobs.set(exchange, job);
+		this.exchanges.push(exchange);
 		// Only the latest are judged, so only they are kept.
 		this.exchanges.splice(0, this.exchanges.length - exchangesJudged);
 		return {
@@ -156,6 +169,10 @@ export interface RouteDecision {
 	choice: RouteChoice;
 	/** The request, with the earlier one it continues, when it continues one. */
 	prompt: string;
+	/** The request as the user made it, with their answer when they answered in words. */
+	request: string;
+	/** The earlier exchange it continues, when it continues one. */
+	continues?: RoutedExchange;
 }
 
 /**
@@ -176,6 +193,7 @@ export async function decide(
 			return {
 				choice: { decision: 'not_applicable', reason: 'which_job', confidence: continued.top },
 				prompt: question.request,
+				request: question.request,
 			};
 		}
 		const asked = await askWhichJob(continued.likely, ask, signal);
@@ -186,7 +204,12 @@ export async function decide(
 				decider,
 				signal,
 			);
-			return { choice: askedChoice(chooseRoute(again, names)), prompt };
+			return {
+				choice: askedChoice(chooseRoute(again, names)),
+				prompt,
+				request: question.request,
+				continues: asked.exchange,
+			};
 		}
 		// An answer in the user's own words is judged against the requests the question offered, so
 		// one the words name reaches the route as a chosen option would. It is not asked again.
@@ -201,15 +224,19 @@ export async function decide(
 		return {
 			choice: askedChoice(chooseRoute(again, names)),
 			prompt: exchange ? withEarlier(words, exchange) : words,
+			request: words,
+			...(exchange ? { continues: exchange } : {}),
 		};
 	}
 
 	const choice = chooseRoute(judgement, names);
-	if (choice.decision === 'not_applicable') return { choice, prompt: question.request };
+	const { request } = question;
+	if (choice.decision === 'not_applicable') return { choice, prompt: request, request };
 	// The earlier request goes with it even to the route that ran it: that route's latest turn may
 	// be another job's, and a workflow keeps no conversation between runs.
 	const { exchange } = continued;
-	return { choice, prompt: exchange ? withEarlier(question.request, exchange) : question.request };
+	if (!exchange) return { choice, prompt: request, request };
+	return { choice, prompt: withEarlier(request, exchange), request, continues: exchange };
 }
 
 function askedChoice(choice: RouteChoice): RouteChoice {
@@ -332,8 +359,9 @@ async function askWhichJob(
 	return { exchange: likely[chosen], words: answer };
 }
 
-function withEarlier(request: string, exchange: RoutedExchange): string {
-	return `${request}\n\nThis continues an earlier request: ${exchange.request}`;
+function withEarlier(request: string, earlier: RoutedExchange | string): string {
+	const text = typeof earlier === 'string' ? earlier : earlier.request;
+	return `${request}\n\nThis continues an earlier request: ${text}`;
 }
 
 function shorten(text: string, max: number): string {

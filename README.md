@@ -406,8 +406,8 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   route runs them: it passes that session to the route and returns it in every response, a
   run no route fits included.
 - `confidence` is the decider's probability for what it decided, to debug a decision. The
-  router asks which job a request continues when the likeliest earlier request is under 0.9
-  and another is at least 0.1, thresholds calibrated on Jev's judgements of its eval cases.
+  router asks which job a request continues when the likeliest earlier request is under 0.8
+  and another is at least 0.05, thresholds calibrated on Jev's judgements of its eval cases.
 - By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on
   the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
   latest eight requests the router routed with what each run answered, each cut to 2,000: what

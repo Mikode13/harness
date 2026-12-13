@@ -3583,7 +3583,7 @@ continues, with `new`, and words its own question to the user from the earlier r
 
 - A breaking change: `runRecordVersion` is 2, as `AgentResponse` gains a field a reader needs.
 - The thresholds at which the router asks are constants: it goes on without asking when the
-  likeliest earlier request is at least 0.9, or no other is at least 0.1. They are
+  likeliest earlier request is at least 0.8, or no other is at least 0.05. They are
   [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.

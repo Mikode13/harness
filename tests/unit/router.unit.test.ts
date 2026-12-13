@@ -266,6 +266,32 @@ describe('createRouter', () => {
 		);
 	});
 
+	it('keeps a continuation with the request its job started with, not the whole chain', async () => {
+		const { fix, list } = routes();
+		const { decider, asked } = scripted(
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.95], fresh: 0.05 } },
+			{ routes: toFix.routes, continues: { earlier: [0.02, 0.95], fresh: 0.03 } },
+			{ routes: toFix.routes, continues: { earlier: [0.01, 0.01, 0.95], fresh: 0.03 } },
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Go on.', { signal });
+		await router.run('And the tests.', { signal });
+
+		await router.run('Then the docs.', { signal });
+
+		const parser = '\n\nThis continues an earlier request: Refactor the parser.';
+		expect(asked[3]?.earlier.map(({ request }) => request)).toEqual([
+			'Refactor the parser.',
+			`Go on.${parser}`,
+			`And the tests.${parser}`,
+		]);
+		expect(fix.prompts.at(-1)).toBe(
+			`Then the docs.\n\nThis continues an earlier request: And the tests.${parser}`,
+		);
+	});
+
 	it('gives every run its own session, routed or not, and passes it to the route', async () => {
 		const { fix, explain, list } = routes();
 		const { decider } = scripted(toFix, toExplain, { routes: { explain: 0, fix: 0, none: 1 } });

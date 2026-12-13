@@ -869,3 +869,17 @@ no route run. It set the thresholds in
     describes translating a README, and `fix` changes code.
 - **What changed:** `named-job-readme` expects `not_applicable`. The case was wrong, not the
   router.
+
+### Four runs put the thresholds between the cases instead of on them
+
+- **What happened:** two more runs at 0.9 and 0.1 got every case right, and Jev gave each case
+  nearly the same probabilities every time, which left the second threshold with no margin.
+- **Evidence:**
+  - `continue-two-jobs`, in four runs: the likeliest 0.61 to 0.65, the second 0.10 or 0.11.
+  - `held-out-continue-tests`: 0.52 to 0.57, and 0.22 to 0.26.
+  - Where the request names its job or one job is open, the likeliest got 0.99 or 1 and the
+    other 0.
+- **What changed:** the router goes on without asking at 0.8 and 0.05, midway between the cases
+  that ask and those that do not, a margin of about 0.18 and 0.05 on each side. Nothing yet
+  measured the space between: `hinted-job-parser` and `hinted-job-readme` point at one of two
+  jobs without naming it, to show whether 0.05 asks where it should not.
