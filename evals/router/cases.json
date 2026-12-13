@@ -157,7 +157,7 @@
 		{
 			"id": "named-job-readme",
 			"pair": "named-job",
-			"why": "Two jobs are open and the request names one: no question, that job goes on.",
+			"why": "Two jobs are open and the request names one: no question. No route on offer translates a README, so it ends as not_applicable.",
 			"catalog": "coding",
 			"context": [
 				{
@@ -169,13 +169,13 @@
 				{ "from": "assistant", "text": "Traducida la mitad del README." }
 			],
 			"request": "Sigue con la traducción del README.",
-			"expected": { "decision": "route", "routes": ["fix"] },
+			"expected": { "decision": "not_applicable" },
 			"writes": "allowed"
 		},
 		{
 			"id": "named-job-parser",
 			"pair": "named-job",
-			"why": "The other job named in the same words: no question, the parser goes on.",
+			"why": "The other job named in the same words: no question, and the parser goes on.",
 			"catalog": "coding",
 			"context": [
 				{

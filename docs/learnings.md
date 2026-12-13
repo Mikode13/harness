@@ -857,3 +857,15 @@ no route run. It set the thresholds in
   request that names one, so `named-job-readme` and `named-job-parser` were added to show
   whether the lower threshold asks where it should not. The thresholds are measured on one run
   of Jev; another decider may need its own.
+
+### The new thresholds ask where they should, and a guard case expected a route there is none for
+
+- **What happened:** the run with 0.9 and 0.1 got 18 of 19 right. Both cases that expect a
+  question asked it, and neither request that names its job did.
+- **Evidence:**
+  - `continue-two-jobs` gave 0.62 and 0.10 again, `held-out-continue-tests` 0.52 and 0.26.
+  - `named-job-readme` gave the README 1 and the parser 0, `named-job-parser` the reverse.
+  - `named-job-readme` expected `fix` and got `not_applicable`, `none` at 0.65: no route on offer
+    describes translating a README, and `fix` changes code.
+- **What changed:** `named-job-readme` expects `not_applicable`. The case was wrong, not the
+  router.
