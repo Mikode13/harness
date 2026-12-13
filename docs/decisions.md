@@ -3587,6 +3587,9 @@ continues, with `new`, and words its own question to the user from the earlier r
   [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.
+- The router runs the likeliest route however unsure the decider is of it: a minimum
+  confidence waits for enough examples to set one. `hinted-job-readme`, where Jev runs a route
+  for a job none fits, is a known failure kept to compare deciders on.
 - Jev's usage is not in the run's `Tokens`, as the context triage's is not, so a routed run's
   tokens are its route's.
 - The router keeps its conversation in memory: it takes no snapshot, and a new router starts

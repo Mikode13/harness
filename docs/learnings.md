@@ -899,3 +899,6 @@ no route run. It set the thresholds in
   routes evenly and the likeliest wins by 0.04. In a session the router does not keep a request
   no route ran, so a README translation would not be an earlier request to continue; the case
   holds in an eval's context only.
+- **What changed:** nothing in the router. The maintainer took the result for the MVP:
+  `hinted-job-readme` stays, as a known failure of Jev's, to compare later deciders on, and the
+  router gets no minimum confidence for a route until enough examples justify one.
