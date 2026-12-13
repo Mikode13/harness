@@ -195,7 +195,7 @@ describe('createRouter', () => {
 			toFix,
 			toFix,
 			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
-			{ routes: toFix.routes, continues: { earlier: [0.1, 0.85], fresh: 0.05 } },
+			{ routes: toFix.routes, continues: { earlier: [0.05, 0.92], fresh: 0.03 } },
 		);
 		const router = createRouter({ routes: list, decider, logger: logger() });
 		await router.run('Refactor the parser.', { signal });
@@ -253,7 +253,7 @@ describe('createRouter', () => {
 		const { fix, list } = routes();
 		const { decider } = scripted(toFix, toFix, {
 			routes: toFix.routes,
-			continues: { earlier: [0.8, 0.1], fresh: 0.1 },
+			continues: { earlier: [0.95, 0.03], fresh: 0.02 },
 		});
 		const router = createRouter({ routes: list, decider, logger: logger() });
 		await router.run('Refactor the parser.', { signal });
@@ -321,6 +321,27 @@ describe('createRouter', () => {
 		expect(failure).toBeInstanceOf(UnrecoverableError);
 		expect(failure).toMatchObject({ message: 'Route "fix" failed', cause: 'boom' });
 		await expect(failingRoute(recoverable).run('x', { signal })).rejects.toBe(recoverable);
+	});
+
+	it('refuses a judgement of another shape as an UnrecoverableError', async () => {
+		const { list } = routes();
+		const answering = (judgement: unknown) =>
+			createRouter({
+				routes: list,
+				decider: { judge: () => Promise.resolve(judgement as RouteJudgement) },
+				logger: logger(),
+			});
+
+		for (const judgement of [
+			undefined,
+			{},
+			{ routes: { fix: 'high' } },
+			{ routes: toFix.routes, continues: { earlier: [0.5], fresh: 0.5 } },
+		]) {
+			await expect(answering(judgement).run('x', { signal })).rejects.toBeInstanceOf(
+				UnrecoverableError,
+			);
+		}
 	});
 
 	it('refuses a judgement without any of its routes', async () => {

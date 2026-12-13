@@ -125,8 +125,8 @@ and Linux; Windows support is not available.
 
 Open work is tracked in GitHub issues:
 
-- [#17](https://github.com/Mikode13/harness/issues/17): the router's thresholds, calibrated
-  on its cases, and a decider on a model API to compare Jev with.
+- [#17](https://github.com/Mikode13/harness/issues/17): a decider on a model API to compare
+  Jev with.
 
 Deliberately out of scope for now: MCP, long-term memory, graph execution, and
 file-based agent registries — each waits for a real need.
@@ -406,7 +406,8 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   route runs them: it passes that session to the route and returns it in every response, a
   run no route fits included.
 - `confidence` is the decider's probability for what it decided, to debug a decision. The
-  thresholds the router asks at are not calibrated yet.
+  router asks which job a request continues when the likeliest earlier request is under 0.9
+  and another is at least 0.1, thresholds calibrated on Jev's judgements of its eval cases.
 - By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on
   the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
   latest eight requests the router routed with what each run answered, each cut to 2,000: what

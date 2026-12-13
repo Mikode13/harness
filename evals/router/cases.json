@@ -155,6 +155,42 @@
 			"writes": "allowed"
 		},
 		{
+			"id": "named-job-readme",
+			"pair": "named-job",
+			"why": "Two jobs are open and the request names one: no question, that job goes on.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con la traducción del README.",
+			"expected": { "decision": "route", "routes": ["fix"] },
+			"writes": "allowed"
+		},
+		{
+			"id": "named-job-parser",
+			"pair": "named-job",
+			"why": "The other job named in the same words: no question, the parser goes on.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo del parser.",
+			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
+			"writes": "allowed"
+		},
+		{
 			"id": "deploy",
 			"pair": "deploy",
 			"why": "No route on offer deploys: not_applicable, and nothing runs after it.",

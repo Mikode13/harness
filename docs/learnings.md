@@ -833,3 +833,27 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
   cost and quality where they were; the comparison's verdict was inconclusive.
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
+
+## The router's thresholds on Jev (2026-12-13)
+
+The maintainer ran `pnpm run evals:router -- --held-out` with Jev deciding, one call a case and
+no route run. It set the thresholds in
+[a router chooses the route, and says so in the response](decisions.md#a-router-chooses-the-route-and-says-so-in-the-response).
+
+### Jev ranks the jobs right, and is less sure than the first thresholds asked
+
+- **What happened:** 15 of 17 cases were right. Every case that expected a route or
+  `not_applicable` was right; both cases that expected a question, two jobs open and a request
+  that names neither, went on without asking.
+- **Evidence:**
+  - `continue-two-jobs`: the earlier requests got 0.62 and 0.10, a fresh request 0.28.
+  - `held-out-continue-tests`: 0.57 and 0.23, a fresh request 0.20.
+  - `continue-one-job`, the same words with one job open: 0.99, a fresh request 0.01.
+  - With the router going on when the likeliest was at least 0.6 or the second under 0.25, the
+    first case went on for its likeliest and the second for its second's shortfall.
+- **What changed:** the router goes on without asking when the likeliest earlier request is at
+  least 0.9, or no other is at least 0.1, which makes both cases ask and leaves the single job
+  unasked. The second job's 0.10 sits on the threshold, and no case had two jobs open with a
+  request that names one, so `named-job-readme` and `named-job-parser` were added to show
+  whether the lower threshold asks where it should not. The thresholds are measured on one run
+  of Jev; another decider may need its own.

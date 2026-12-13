@@ -547,12 +547,16 @@ describe("the router's scoring", () => {
 		if (!found) throw new Error(`no case ${id}`);
 		return found;
 	};
+	const continuing = (earlier: number[]) => ({
+		earlier,
+		fresh: Math.max(0, 1 - earlier.reduce((a, b) => a + b, 0)),
+	});
 	const always = (routes: Record<string, number>, continues?: number[]): RouteDecider => ({
 		judge: ({ earlier }) =>
 			Promise.resolve({
 				routes,
 				...(continues && earlier.length > 0
-					? { continues: { earlier: continues, fresh: 1 - continues.reduce((a, b) => a + b, 0) } }
+					? { continues: continuing(continues.slice(0, earlier.length)) }
 					: {}),
 			}),
 	});

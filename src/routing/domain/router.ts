@@ -55,11 +55,16 @@ export const noRoute = 'none';
 
 /**
  * A request continues an earlier exchange without asking when that exchange is at least this
- * likely. Not calibrated yet: calibrating it takes paid runs on `evals/router/cases.json`.
+ * likely. Calibrated on Jev's judgements of `evals/router/cases.json` on 2026-12-13: a request
+ * that names no job of two open ones got 0.62 and 0.57 for its likeliest, one with a single job
+ * open got 0.99.
  */
-const clearlyContinues = 0.6;
-/** An earlier exchange at least this likely, besides the likeliest, makes the request ambiguous. */
-const alsoLikely = 0.25;
+const clearlyContinues = 0.9;
+/**
+ * An earlier exchange at least this likely, besides the likeliest, makes the request ambiguous.
+ * The same measurement gave the second job 0.10 and 0.23.
+ */
+const alsoLikely = 0.1;
 /** At most this many earlier exchanges are judged, the latest ones. */
 const exchangesJudged = 8;
 /** A question offers at most four options, as `UserQuestion` allows. */
@@ -217,7 +222,7 @@ async function judge(
 	signal: AbortSignal,
 ): Promise<RouteJudgement> {
 	const routes = question.routes.map(({ name, description }) => ({ name, description }));
-	let judgement: RouteJudgement;
+	let judgement: unknown;
 	try {
 		judgement = await decider.judge({ ...question, routes }, signal);
 	} catch (error) {
@@ -226,7 +231,39 @@ async function judge(
 		throw classifyHostFailure(error, 'The router could not judge the route');
 	}
 	signal.throwIfAborted();
-	return judgement;
+	const read = readJudgement(judgement, question.earlier.length);
+	if (!read) {
+		throw new UnrecoverableError('The router got a judgement it cannot read', {
+			cause:
+				'A judgement has routes, a probability for each name, and, when it has continues, a probability for each earlier request and fresh.',
+		});
+	}
+	return read;
+}
+
+/**
+ * The decider's judgement, or nothing when it has not its shape: a consumer's decider is host
+ * code, so a judgement of any other shape is its bug, read without trusting its type.
+ */
+function readJudgement(judgement: unknown, earlier: number): RouteJudgement | undefined {
+	const isProbability = (value: unknown): value is number =>
+		typeof value === 'number' && Number.isFinite(value);
+	if (typeof judgement !== 'object' || judgement === null) return undefined;
+	const { routes, continues } = judgement as { routes?: unknown; continues?: unknown };
+	if (typeof routes !== 'object' || routes === null || Array.isArray(routes)) return undefined;
+	const read: Record<string, number> = {};
+	for (const [name, probability] of Object.entries(routes)) {
+		if (!isProbability(probability)) return undefined;
+		read[name] = probability;
+	}
+	if (continues === undefined) return { routes: read };
+	if (typeof continues !== 'object' || continues === null) return undefined;
+	const { earlier: likely, fresh } = continues as { earlier?: unknown; fresh?: unknown };
+	if (!Array.isArray(likely) || likely.length !== earlier || !likely.every(isProbability)) {
+		return undefined;
+	}
+	if (!isProbability(fresh)) return undefined;
+	return { routes: read, continues: { earlier: [...likely], fresh } };
 }
 
 function chooseRoute(judgement: RouteJudgement, names: Set<string>): RouteChoice {
