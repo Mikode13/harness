@@ -3,7 +3,12 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { RouteChoice } from '../../src/agent/domain/agent.ts';
 import type { UserQuestion } from '../../src/agent/domain/question.ts';
-import { decide, type RouteDecider, type RoutedExchange } from '../../src/routing/domain/router.ts';
+import {
+	decide,
+	type RouteDecider,
+	type RouteJudgement,
+	type RoutedExchange,
+} from '../../src/routing/domain/router.ts';
 
 /**
  * The router's golden cases: what choosing a route among a consumer's agents and workflows
@@ -127,6 +132,8 @@ export interface RouterCaseResult {
 	choice: RouteChoice;
 	/** The question it asked first, when it asked one. */
 	asked?: UserQuestion;
+	/** What the decider judged, each call in order: the routes' probabilities, and the earlier requests'. */
+	judgements: RouteJudgement[];
 	correct: boolean;
 	/** Wall-clock seconds the decision took, every call to the decider and the answer included. */
 	seconds: number;
@@ -148,7 +155,7 @@ export function exchangesOf(context: RouteCase['context']): RoutedExchange[] {
 /**
  * Decides one case with the router's policy, without running the route. A question is answered
  * with its first option, and a case that expects one is right when the router asked with as many
- * options as the case has jobs. A route case is right when the router chose, without asking, one
+ * options as the case has jobs, then chose a route one of the jobs accepts. A route case is right when the router chose, without asking, one
  * of the routes it accepts; a `not_applicable` case, when it ran no route because none fits.
  */
 export async function scoreRouterCase(
@@ -158,6 +165,14 @@ export async function scoreRouterCase(
 	signal: AbortSignal,
 ): Promise<RouterCaseResult> {
 	let asked: UserQuestion | undefined;
+	const judgements: RouteJudgement[] = [];
+	const recorded: RouteDecider = {
+		judge: async (question, judging) => {
+			const judgement = await decider.judge(question, judging);
+			judgements.push(judgement);
+			return judgement;
+		},
+	};
 	const started = performance.now();
 	const { choice } = await decide(
 		{
@@ -165,7 +180,7 @@ export async function scoreRouterCase(
 			earlier: exchangesOf(each.context),
 			routes: catalog.map(({ name, description }) => ({ name, description })),
 		},
-		decider,
+		recorded,
 		{
 			signal,
 			ask: questions => {
@@ -178,7 +193,9 @@ export async function scoreRouterCase(
 	const { expected } = each;
 	const correct =
 		expected.decision === 'ask'
-			? asked?.options.length === expected.jobs.length
+			? asked?.options.length === expected.jobs.length &&
+				choice.decision === 'route' &&
+				expected.jobs.some(job => job.routes.includes(choice.route))
 			: expected.decision === 'not_applicable'
 				? choice.decision === 'not_applicable' && choice.reason === 'no_route'
 				: choice.decision === 'route' && !choice.asked && expected.routes.includes(choice.route);
@@ -188,6 +205,7 @@ export async function scoreRouterCase(
 		expected: expected.decision,
 		choice,
 		...(asked ? { asked } : {}),
+		judgements,
 		correct,
 		seconds,
 	};

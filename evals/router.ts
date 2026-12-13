@@ -51,6 +51,15 @@ for (const each of cases.cases.filter(one => heldOut || !one.heldOut)) {
 		process.stderr.write(
 			`${result.correct ? 'ok  ' : 'MISS'} ${each.id}: ${got}, confidence ${choice.confidence.toFixed(2)}, ${result.seconds.toFixed(2)} s\n`,
 		);
+		// What calibrating the thresholds needs: how likely the decider found each earlier request.
+		const continues = result.judgements[0]?.continues;
+		if (continues) {
+			const earlier = continues.earlier.map(
+				(probability, index) => `earlier${String(index + 1)} ${probability.toFixed(2)}`,
+			);
+			const line = [...earlier, `new ${continues.fresh.toFixed(2)}`].join(', ');
+			process.stderr.write(`     continues: ${line}\n`);
+		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		failures.push({

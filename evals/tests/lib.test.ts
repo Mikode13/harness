@@ -625,6 +625,7 @@ describe("the router's scoring", () => {
 		const clear = await scoreRouterCase(each, catalog, always(routes, [0.9, 0.05]), signal);
 
 		expect(asked).toMatchObject({ correct: true, asked: { options: [{}, {}] } });
+		expect(asked.judgements[0]?.continues?.earlier).toEqual([0.45, 0.4]);
 		expect(clear).toMatchObject({ correct: false, choice: { asked: false } });
 	});
 });
