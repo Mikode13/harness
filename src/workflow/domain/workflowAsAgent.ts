@@ -24,6 +24,10 @@ export interface WorkflowAsAgentOptions<Input, Result> {
  * text needs no options: the request is its input and its result is the answer, stopped or
  * completed. A failure of `input` or `answer`, which are host code, ends the run as an
  * `UnrecoverableError`; the workflow's own failures pass as it rejected with them.
+ *
+ * It keeps no record of its own, as a workflow does not: `onRecord` reaches the workflow's
+ * stages, each of which records its own run, and a failure of `input` or `answer` is in no
+ * record. As a route of `createRouter` it needs none, since the router records the whole run.
  */
 export function workflowAsAgent(workflow: Workflow<string, string>): Agent;
 export function workflowAsAgent<Input, Result>(
