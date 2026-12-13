@@ -274,24 +274,27 @@ describe('ClaudeAgent', () => {
 			expect(callback).toHaveBeenCalledWith({ type: 'agentMessage', message: 'hello' });
 		});
 
-		it.each(['api_retry', 'model_refusal_fallback', 'permission_denied', 'mirror_error'])(
-			'warns about a %s failure the SDK absorbed',
-			async subtype => {
-				const message = { type: 'system', subtype, session_id: sessionId };
-				vi.mocked(query).mockReturnValue(stream([message, result()]));
-				const logger = createLogger();
+		it.each([
+			'api_retry',
+			'model_refusal_fallback',
+			'permission_denied',
+			'mirror_error',
+			'session_writes_lost',
+		])('warns about a %s failure the SDK absorbed', async subtype => {
+			const message = { type: 'system', subtype, session_id: sessionId };
+			vi.mocked(query).mockReturnValue(stream([message, result()]));
+			const logger = createLogger();
 
-				const response = await new ClaudeAgent({ model: 'sonnet', logger }).run('prompt', {
-					signal: new AbortController().signal,
-				});
+			const response = await new ClaudeAgent({ model: 'sonnet', logger }).run('prompt', {
+				signal: new AbortController().signal,
+			});
 
-				expect(logger.warn).toHaveBeenCalledWith(
-					message,
-					'Claude reported a failure without failing the turn',
-				);
-				expect(response.response).toBe('final answer');
-			},
-		);
+			expect(logger.warn).toHaveBeenCalledWith(
+				message,
+				'Claude reported a failure without failing the turn',
+			);
+			expect(response.response).toBe('final answer');
+		});
 	});
 
 	// The turn's work stands; only its accounting is unknown, and the warning says so.

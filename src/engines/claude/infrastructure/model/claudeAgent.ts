@@ -390,11 +390,13 @@ export class ClaudeAgent implements Agent {
 	private handleSystemMessage(message: SDKSystemMessage): void {
 		switch (message.subtype) {
 			// Failures the SDK handled without failing the turn: only a warning makes them visible.
+			// `session_writes_lost` is a full disk that kept the transcript or settings from saving.
 			case 'api_retry':
 			case 'model_refusal_fallback':
 			case 'model_refusal_no_fallback':
 			case 'permission_denied':
 			case 'mirror_error':
+			case 'session_writes_lost':
 				this.warn(message, 'Claude reported a failure without failing the turn');
 				return;
 			// Known messages with nothing to narrate or report.
