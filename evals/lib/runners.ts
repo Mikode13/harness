@@ -772,16 +772,16 @@ export async function runReview(task: Task, settings: RunSettings): Promise<Revi
 				{
 					signal: AbortSignal.timeout(20 * 60_000),
 					onProgress: event => {
-						recorder.take({ version: 1, type: 'progress', event });
+						recorder.take({ version: 2, type: 'progress', event });
 					},
 				},
 			);
 			answer = response.response;
 			// The run's end, as a recording agent would write it: the case's metrics read its outcome there.
-			recorder.take({ version: 1, type: 'end', outcome: 'completed', response });
+			recorder.take({ version: 2, type: 'end', outcome: 'completed', response });
 		} catch (error) {
 			recorder.take({
-				version: 1,
+				version: 2,
 				type: 'end',
 				outcome: 'failed',
 				failure: recordedFailureOf(error),

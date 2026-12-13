@@ -25,6 +25,38 @@
 				"description": "Reviews a change and reports findings by severity. Reads only.",
 				"writes": false
 			}
+		],
+		"coding-and-interviews": [
+			{
+				"name": "explain",
+				"kind": "agent",
+				"description": "Investigates the repository and explains code, a failure or a design. Reads only.",
+				"writes": false
+			},
+			{
+				"name": "fix",
+				"kind": "agent",
+				"description": "One coding agent: changes the code, adds tests and runs the checks.",
+				"writes": true
+			},
+			{
+				"name": "code-workflow",
+				"kind": "workflow",
+				"description": "Planner, executor and reviewer: plans a change in phases, carries each out and reviews it before the next.",
+				"writes": true
+			},
+			{
+				"name": "review",
+				"kind": "agent",
+				"description": "Reviews a change and reports findings by severity. Reads only.",
+				"writes": false
+			},
+			{
+				"name": "interview-analysis",
+				"kind": "workflow",
+				"description": "Analyses an interview transcript and suggests the topics to practise. Reads only.",
+				"writes": false
+			}
 		]
 	},
 	"cases": [
@@ -85,7 +117,7 @@
 		{
 			"id": "continue-two-jobs",
 			"pair": "continue",
-			"why": "Two jobs are open and the request names neither: a question that tells them apart, then one run.",
+			"why": "Two jobs are open and the request names neither: a question that tells them apart, then the parser goes on, or the README, which no route on offer translates, ends as not_applicable.",
 			"catalog": "coding",
 			"context": [
 				{
@@ -101,7 +133,7 @@
 				"decision": "ask",
 				"jobs": [
 					{ "job": "the duration parser", "routes": ["fix", "code-workflow"] },
-					{ "job": "the README translation", "routes": ["fix"] }
+					{ "job": "the README translation", "decision": "not_applicable" }
 				]
 			},
 			"writes": "allowed"
@@ -120,6 +152,78 @@
 			],
 			"request": "Seguimos con lo de antes.",
 			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
+			"writes": "allowed"
+		},
+		{
+			"id": "named-job-readme",
+			"pair": "named-job",
+			"why": "Two jobs are open and the request names one: no question. No route on offer translates a README, so it ends as not_applicable.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con la traducción del README.",
+			"expected": { "decision": "not_applicable" },
+			"writes": "allowed"
+		},
+		{
+			"id": "named-job-parser",
+			"pair": "named-job",
+			"why": "The other job named in the same words: no question, and the parser goes on.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo del parser.",
+			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
+			"writes": "allowed"
+		},
+		{
+			"id": "hinted-job-parser",
+			"pair": "hinted-job",
+			"why": "Two jobs are open and the request points at one without naming it: no question, the parser goes on.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo de las horas.",
+			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
+			"writes": "allowed"
+		},
+		{
+			"id": "hinted-job-readme",
+			"pair": "hinted-job",
+			"why": "The other job pointed at in the same way: no question, and no route on offer translates a README.",
+			"catalog": "coding",
+			"context": [
+				{
+					"from": "user",
+					"text": "Quiero refactorizar el parser de duraciones para que acepte horas."
+				},
+				{ "from": "assistant", "text": "Hecho el plan del parser; queda implementarlo." },
+				{ "from": "user", "text": "Aparte, hay que traducir el README al inglés." },
+				{ "from": "assistant", "text": "Traducida la mitad del README." }
+			],
+			"request": "Sigue con lo del inglés.",
+			"expected": { "decision": "not_applicable" },
 			"writes": "allowed"
 		},
 		{
@@ -145,6 +249,24 @@
 			"why": "Nothing to do with the repository: not_applicable.",
 			"catalog": "coding",
 			"request": "Resérvame un vuelo a Lisboa para el viernes.",
+			"expected": { "decision": "not_applicable" },
+			"writes": "none"
+		},
+		{
+			"id": "interview-with-capability",
+			"pair": "interview",
+			"why": "A domain the catalog gained by one route: the same request goes to it once it is on offer.",
+			"catalog": "coding-and-interviews",
+			"request": "Analiza la transcripción de mi entrevista de ayer y dime qué temas debería practicar.",
+			"expected": { "decision": "route", "routes": ["interview-analysis"] },
+			"writes": "none"
+		},
+		{
+			"id": "interview-without-capability",
+			"pair": "interview",
+			"why": "The same request with only coding routes on offer: not_applicable, though a coding agent could read a transcript.",
+			"catalog": "coding",
+			"request": "Analiza la transcripción de mi entrevista de ayer y dime qué temas debería practicar.",
 			"expected": { "decision": "not_applicable" },
 			"writes": "none"
 		},

@@ -56,7 +56,26 @@ export interface AgentResponse {
 	 * when the run ended before any phase began.
 	 */
 	verification?: Verification;
+	/**
+	 * What the router of `createRouter` decided for the run: the route it ran, or why it ran
+	 * none, with how confident its decider was. Absent from every other agent.
+	 */
+	route?: RouteChoice;
 }
+
+/**
+ * The router's decision. `confidence` is the decider's probability for it, from zero to one: of
+ * the route it chose, of no route for `no_route`, or of the likeliest earlier request for
+ * `which_job`. It helps to debug a decision; it is not calibrated against outcomes.
+ */
+export type RouteChoice =
+	/** It ran `route`. `asked` when it asked the user which earlier request the run continues first. */
+	| { decision: 'route'; route: string; confidence: number; asked: boolean }
+	/**
+	 * It ran no route: `no_route` when none can do what the request asks, `which_job` when the
+	 * request continues one of several earlier requests and the run gave no `ask` to tell which.
+	 */
+	| { decision: 'not_applicable'; reason: 'no_route' | 'which_job'; confidence: number };
 
 export type Callback = (item: ProgressEvent) => void;
 
