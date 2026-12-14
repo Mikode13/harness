@@ -34,7 +34,8 @@ export interface RouteQuestion {
  * How likely each outcome is, from zero to one. `routes` has every route's name and `none`, the
  * probability that no route can do what the request asks. `continues`, given only when there
  * are earlier exchanges, has, for each of them in the same order, the probability that the
- * request continues it, and in `fresh` that it continues none.
+ * request continues it, and in `fresh` that it continues none. Each distribution must sum to
+ * one, allowing a rounding error of up to 0.01.
  */
 export interface RouteJudgement {
 	routes: Record<string, number>;
@@ -78,8 +79,8 @@ const whichJob = 'Which earlier request does this continue?';
 /**
  * Chooses, for each request, the route that runs it, and runs it: an `Agent` a consumer runs as
  * any other. It asks the user which earlier request a request continues when two are both
- * likely, through `RunOptions.ask`; without `ask` it ends as `not_applicable`, as it does when no
- * route fits. A request no route runs completes with an empty `response` and `route` saying why.
+ * likely, through `RunOptions.ask`. If the job remains unclear or no single route wins, the run
+ * completes as `not_applicable` with an empty `response` and `route` saying why.
  *
  * Its conversation is the requests it routed and what each run answered, so a request that
  * continues one of them can be told apart. It runs one request at a time.
@@ -187,18 +188,11 @@ export async function decide(
 	decider: RouteDecider,
 	{ ask, signal }: Pick<RunOptions, 'ask' | 'signal'>,
 ): Promise<RouteDecision> {
-	const names = new Set([...question.routes.map(({ name }) => name), noRoute]);
 	const judgement = await judge(question, decider, signal);
 	const continued = continuation(question.earlier, judgement);
 
 	if (continued.kind === 'ambiguous') {
-		if (!ask) {
-			return {
-				choice: { decision: 'not_applicable', reason: 'which_job', confidence: continued.top },
-				prompt: question.request,
-				request: question.request,
-			};
-		}
+		if (!ask) return unclearJob(question.request, continued.top);
 		const asked = await askWhichJob(continued.likely, ask, signal);
 		if (asked.exchange) {
 			const prompt = withEarlier(question.request, asked.exchange);
@@ -208,7 +202,7 @@ export async function decide(
 				signal,
 			);
 			return {
-				choice: askedChoice(chooseRoute(again, names)),
+				choice: askedChoice(chooseRoute(again)),
 				prompt,
 				request: question.request,
 				continues: asked.exchange,
@@ -221,16 +215,17 @@ export async function decide(
 		const offered = question.earlier.filter(exchange => continued.likely.includes(exchange));
 		const again = await judge({ ...question, request: words, earlier: offered }, decider, signal);
 		const named = continuation(offered, again);
-		const exchange = named.kind === 'clear' ? named.exchange : undefined;
+		if (named.kind === 'ambiguous') return unclearJob(words, named.top);
+		const { exchange } = named;
 		return {
-			choice: askedChoice(chooseRoute(again, names)),
+			choice: askedChoice(chooseRoute(again)),
 			prompt: exchange ? withEarlier(words, exchange) : words,
 			request: words,
 			...(exchange ? { continues: exchange } : {}),
 		};
 	}
 
-	const choice = chooseRoute(judgement, names);
+	const choice = chooseRoute(judgement);
 	const { request } = question;
 	if (choice.decision === 'not_applicable') return { choice, prompt: request, request };
 	// The earlier request goes with it even to the route that ran it: that route's latest turn may
@@ -238,6 +233,14 @@ export async function decide(
 	const { exchange } = continued;
 	if (!exchange) return { choice, prompt: request, request };
 	return { choice, prompt: withEarlier(request, exchange), request, continues: exchange };
+}
+
+function unclearJob(request: string, confidence: number): RouteDecision {
+	return {
+		choice: { decision: 'not_applicable', reason: 'which_job', confidence },
+		prompt: request,
+		request,
+	};
 }
 
 function askedChoice(choice: RouteChoice): RouteChoice {
@@ -259,11 +262,11 @@ async function judge(
 		throw classifyHostFailure(error, 'The router could not judge the route');
 	}
 	signal.throwIfAborted();
-	const read = readJudgement(judgement, question.earlier.length);
+	const read = readJudgement(judgement, question);
 	if (!read) {
 		throw new UnrecoverableError('The router got a judgement it cannot read', {
 			cause:
-				'A judgement has routes, a probability for each name, and, when it has continues, a probability for each earlier request and fresh.',
+				'Expected a probability distribution over the routes and none, and, if supplied, over the earlier requests and fresh.',
 		});
 	}
 	return read;
@@ -273,40 +276,56 @@ async function judge(
  * The decider's judgement, or nothing when it has not its shape: a consumer's decider is host
  * code, so a judgement of any other shape is its bug, read without trusting its type.
  */
-function readJudgement(judgement: unknown, earlier: number): RouteJudgement | undefined {
-	const isProbability = (value: unknown): value is number =>
-		typeof value === 'number' && Number.isFinite(value);
+function readJudgement(judgement: unknown, question: RouteQuestion): RouteJudgement | undefined {
 	if (typeof judgement !== 'object' || judgement === null) return undefined;
 	const { routes, continues } = judgement as { routes?: unknown; continues?: unknown };
 	if (typeof routes !== 'object' || routes === null || Array.isArray(routes)) return undefined;
-	const read: Record<string, number> = {};
+
+	const names = new Set([...question.routes.map(({ name }) => name), noRoute]);
+	const entries: [string, number][] = [];
 	for (const [name, probability] of Object.entries(routes)) {
-		if (!isProbability(probability)) return undefined;
-		read[name] = probability;
+		if (!names.delete(name) || !isProbability(probability)) return undefined;
+		entries.push([name, probability]);
 	}
+	const read = Object.fromEntries(entries);
+	if (names.size > 0 || !sumsToOne(Object.values(read))) return undefined;
 	if (continues === undefined) return { routes: read };
 	if (typeof continues !== 'object' || continues === null) return undefined;
 	const { earlier: likely, fresh } = continues as { earlier?: unknown; fresh?: unknown };
-	if (!Array.isArray(likely) || likely.length !== earlier || !likely.every(isProbability)) {
-		return undefined;
-	}
-	if (!isProbability(fresh)) return undefined;
-	return { routes: read, continues: { earlier: [...likely], fresh } };
+	if (!Array.isArray(likely) || likely.length !== question.earlier.length) return undefined;
+	const earlier: unknown[] = [...likely];
+	if (!earlier.every(isProbability) || !isProbability(fresh)) return undefined;
+	if (!sumsToOne([...earlier, fresh])) return undefined;
+	return { routes: read, continues: { earlier, fresh } };
 }
 
-function chooseRoute(judgement: RouteJudgement, names: Set<string>): RouteChoice {
-	const [best] = Object.entries(judgement.routes)
-		.filter(([name, probability]) => names.has(name) && Number.isFinite(probability))
-		.sort(([, a], [, b]) => b - a);
+function isProbability(value: unknown): value is number {
+	return typeof value === 'number' && value >= 0 && value <= 1;
+}
+
+function sumsToOne(probabilities: number[]): boolean {
+	// Rounded scores can total 0.99 or 1.01. Keep the original scores for ranking and confidence.
+	const sum = probabilities.reduce((total, probability) => total + probability, 0);
+	return Math.abs(sum - 1) <= 0.01 + Number.EPSILON;
+}
+
+function chooseRoute(judgement: RouteJudgement): RouteChoice {
+	const [best, second] = Object.entries(judgement.routes).sort(([, a], [, b]) => b - a);
 	if (!best) {
 		throw new UnrecoverableError('The decider judged none of the routes', {
 			cause: 'A judgement gives a probability for each route and for none.',
 		});
 	}
 	const [name, confidence] = best;
-	return name === noRoute
-		? { decision: 'not_applicable', reason: 'no_route', confidence }
-		: { decision: 'route', route: name, confidence, asked: false };
+	if (name === noRoute || second?.[1] === confidence) {
+		// A tie cannot authorise a route by key order. The confidence still belongs to none.
+		return {
+			decision: 'not_applicable',
+			reason: 'no_route',
+			confidence: judgement.routes[noRoute] ?? 0,
+		};
+	}
+	return { decision: 'route', route: name, confidence, asked: false };
 }
 
 type Continuation =

@@ -654,11 +654,16 @@ registered the turn left no session that remembers it. On exhaustion it throws
 
 **A routed turn.** `createRouter` returns a `RecordingAgent` around a `RouterAgent`. Its run
 asks its `RouteDecider` once, with the request, the latest eight requests it routed and their
-answers, and the routes' names and descriptions. When two earlier requests are both likely and
-neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
-like any other, and asks the decider again with the chosen request alone, or, for an answer in the user's own
-words, with the requests it offered, so one the words name goes with the prompt; without `ask` it ends
-as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
+answers, and the routes' names and descriptions. Each judgement must score exactly those routes
+and `none`. Each distribution, including any continuation scores with `fresh`, must contain
+probabilities in [0, 1] that sum to one within 0.01 for rounding. A malformed judgement raises
+`UnrecoverableError` before a route runs.
+
+When two earlier requests are both likely and neither is clearly ahead, the router asks which
+through `RunOptions.ask` and records the question like any other. It asks the decider again with
+the selected request alone or, for a free-text answer, with the requests it offered. If it
+cannot ask or the answer leaves the job ambiguous, it returns `not_applicable` with `which_job`.
+If `none` wins or the highest route scores tie, it returns `not_applicable` with `no_route`.
 Otherwise it runs the likeliest route with the run's options, its session, the one they name
 or the router's own, and no `onRecord`, since its own
 record holds the run, and returns the route's response with `route` and the whole run's

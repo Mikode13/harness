@@ -397,11 +397,12 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
   ```
 
-- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when no route can do what the
-  request asks: the run completes with an empty `response`, and nothing runs.
+- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` wins or the highest
+  scores tie. No agent runs, `response` is empty and `confidence` is the probability of `none`.
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
-  requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
+  requests as the options. If it cannot ask or your reply still leaves several jobs likely,
+  it ends as `not_applicable` with `reason: 'which_job'`.
   A request that clearly continues one of them reaches its route with that request added.
 - Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
   route runs them: it passes that session to the route and returns it in every response, a
@@ -413,8 +414,10 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
   latest eight requests the router routed with what each run answered, each cut to 2,000: what
   a route answered can quote the repository or a command's output. Pass a `decider` of your own
-  to keep them in. Jev's usage is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
-  its tests.
+  to keep them in. Jev's usage is not in `tokens`.
+- A custom decider must score every route and `none`, with no other names. Each distribution
+  (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
+  sum to 1 within 0.01 for rounding. Invalid scores end the run with an `UnrecoverableError`.
 
 ### Validating factory options
 

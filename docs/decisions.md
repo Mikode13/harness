@@ -3557,7 +3557,8 @@ tags: #mikode-harness #routing #api-design
 request, which of the consumer's agents and workflows runs it, or that none can, and runs it. The
 decision travels in `AgentResponse.route`, with the decider's confidence. When a request continues
 one of two or more earlier requests and the decider cannot tell which, the router asks through
-`RunOptions.ask`; without `ask` it ends as `not_applicable`. The default decider is Jev, behind the
+`RunOptions.ask`. If it cannot ask or the reply leaves the job ambiguous, it stops with
+`which_job` after at most one question. The default decider is Jev, behind the
 `RouteDecider` port, which a consumer can replace.
 
 **Context:** #17 asked for a router; `evals/router/cases.json` fixed what it must get right before it
@@ -3587,11 +3588,15 @@ continues, with `new`, and words its own question to the user from the earlier r
   [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.
-- The router runs the likeliest route however unsure the decider is of it: a minimum
-  confidence waits for enough examples to set one. `hinted-job-readme`, where Jev runs a route
-  for a job none fits, is a known failure kept to compare deciders on.
-- Jev's usage is not in the run's `Tokens`, as the context triage's is not, so a routed run's
-  tokens are its route's.
+- Only a unique winner can run. An exact tie for first place returns `no_route` so that the
+  order of the scores cannot decide whether an agent gets to change files. Even a low score
+  can win outright. A minimum confidence waits for enough examples to set one.
+  `hinted-job-readme`, where Jev runs a route for a job none fits, is a known failure kept
+  to compare deciders on.
+- A routed run's `Tokens` count only the route. On 2026-12-14 the maintainer confirmed that
+  Jev's marginal cost is small enough to leave out for now, even at an extra cent per decision.
+  Jev is a separate model that returns probabilities and generates no text. Revisit accounting
+  if we change the deciding model or its role.
 - The router keeps its conversation in memory: it takes no snapshot, and a new router starts
   with no earlier requests.
 - A route is an `Agent`. A workflow of `createWorkflow`, whose run gives a typed result, becomes

@@ -115,6 +115,44 @@ describe('createRouter', () => {
 		});
 	});
 
+	it('runs no route on a tie for first place, whatever the order of the scores', async () => {
+		for (const scores of [
+			{ fix: 0.45, explain: 0.45, none: 0.1 },
+			{ explain: 0.45, fix: 0.45, none: 0.1 },
+			{ fix: 0.45, explain: 0.1, none: 0.45 },
+		]) {
+			const { fix, explain, list } = routes();
+			const { decider } = scripted({ routes: scores });
+			const router = createRouter({ routes: list, decider, logger: logger() });
+
+			const response = await router.run('Look at the parser.', { signal });
+
+			expect(response.route).toEqual({
+				decision: 'not_applicable',
+				reason: 'no_route',
+				confidence: scores.none,
+			});
+			expect(fix.prompts).toEqual([]);
+			expect(explain.prompts).toEqual([]);
+		}
+	});
+
+	it('keeps a unique winner even with low confidence and rounded probabilities', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted({ routes: { fix: 0.36, explain: 0.32, none: 0.31 } });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Look at the parser.', { signal });
+
+		expect(response.route).toEqual({
+			decision: 'route',
+			route: 'fix',
+			confidence: 0.36,
+			asked: false,
+		});
+		expect(fix.prompts).toEqual(['Look at the parser.']);
+	});
+
 	it('keeps the record itself, and runs the route without it', async () => {
 		const { fix, list } = routes();
 		const { decider } = scripted(toFix);
@@ -226,6 +264,30 @@ describe('createRouter', () => {
 		expect(fix.prompts.at(-1)).toBe(
 			continuing('Go on.\n\nThe user adds: the README one', 'Translate the README.', fixed),
 		);
+	});
+
+	it('stops after one question when the answer still fits two jobs', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(
+			toFix,
+			toFix,
+			{ routes: toFix.routes, continues: { earlier: [0.45, 0.4], fresh: 0.15 } },
+			{ routes: toFix.routes, continues: { earlier: [0.5, 0.4], fresh: 0.1 } },
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Refactor the parser.', { signal });
+		await router.run('Translate the README.', { signal });
+		const ask = vi.fn(() => ['Yes, go on.']);
+
+		const response = await router.run('Go on.', { signal, ask });
+
+		expect(ask).toHaveBeenCalledTimes(1);
+		expect(response.route).toEqual({
+			decision: 'not_applicable',
+			reason: 'which_job',
+			confidence: 0.5,
+		});
+		expect(fix.prompts).toHaveLength(2);
 	});
 
 	it('ends as not_applicable when it would ask and the run gave no ask', async () => {
@@ -379,6 +441,45 @@ describe('createRouter', () => {
 			await expect(answering(judgement).run('x', { signal })).rejects.toBeInstanceOf(
 				UnrecoverableError,
 			);
+		}
+	});
+
+	it('refuses invalid route probabilities before running any agent', async () => {
+		const { fix, explain, list } = routes();
+		const invalid: RouteJudgement['routes'][] = [
+			{ fix: 1.2, explain: -0.2, none: 0 },
+			{ fix: 0.6, explain: 0.5, none: -0.1 },
+			{ fix: 0, explain: 0, none: 0 },
+			{ fix: 0.7, explain: 0.5, none: 0 },
+			{ fix: 0.5, explain: 0.2, none: 0 },
+			{ fix: 0.05, explain: 0, none: 0, deploy: 0.95 },
+			{ fix: 1, explain: 0 },
+			{ fix: 1, none: 0 },
+		];
+		for (const scores of invalid) {
+			const { decider } = scripted({ routes: scores });
+			const router = createRouter({ routes: list, decider, logger: logger() });
+
+			await expect(router.run('Fix it.', { signal })).rejects.toBeInstanceOf(UnrecoverableError);
+		}
+		expect(fix.prompts).toEqual([]);
+		expect(explain.prompts).toEqual([]);
+	});
+
+	it('refuses invalid continuation probabilities before continuing a job', async () => {
+		for (const continues of [
+			{ earlier: [1.2], fresh: -0.2 },
+			{ earlier: [-0.2], fresh: 1.2 },
+			{ earlier: [0.8], fresh: 0.5 },
+			{ earlier: [0], fresh: 0 },
+		]) {
+			const { fix, list } = routes();
+			const { decider } = scripted(toFix, { routes: toFix.routes, continues });
+			const router = createRouter({ routes: list, decider, logger: logger() });
+			await router.run('Refactor the parser.', { signal });
+
+			await expect(router.run('Go on.', { signal })).rejects.toBeInstanceOf(UnrecoverableError);
+			expect(fix.prompts).toHaveLength(1);
 		}
 	});
 
