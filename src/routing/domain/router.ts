@@ -293,7 +293,7 @@ function readJudgement(judgement: unknown, question: RouteQuestion): RouteJudgem
 	if (typeof continues !== 'object' || continues === null) return undefined;
 	const { earlier: likely, fresh } = continues as { earlier?: unknown; fresh?: unknown };
 	if (!Array.isArray(likely) || likely.length !== question.earlier.length) return undefined;
-	const earlier: unknown[] = [...likely];
+	const earlier = Array.from<unknown>(likely);
 	if (!earlier.every(isProbability) || !isProbability(fresh)) return undefined;
 	if (!sumsToOne([...earlier, fresh])) return undefined;
 	return { routes: read, continues: { earlier, fresh } };
