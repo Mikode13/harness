@@ -35,7 +35,8 @@ export interface RouteQuestion {
  * probability that no route can do what the request asks. `continues`, given only when there
  * are earlier exchanges, has, for each of them in the same order, the probability that the
  * request continues it, and in `fresh` that it continues none. Each distribution must sum to
- * one, allowing a rounding error of up to 0.01.
+ * one, allowing a rounding error of up to 0.01. After a free-text clarification, omitting
+ * `continues` leaves the job unresolved.
  */
 export interface RouteJudgement {
 	routes: Record<string, number>;
@@ -220,6 +221,8 @@ export async function decide(
 		// The offered requests, oldest first, as a decider reads every question's earlier ones.
 		const offered = question.earlier.filter(exchange => continued.likely.includes(exchange));
 		const again = await judge({ ...question, request: words, earlier: offered }, decider, signal);
+		// Missing scores cannot tell us that the user wants a fresh job.
+		if (!again.continues) return unclearJob(words, continued.top);
 		const named = continuation(offered, again);
 		if (named.kind === 'ambiguous') return unclearJob(words, named.top);
 		const { exchange } = named;
@@ -316,24 +319,19 @@ function sumsToOne(probabilities: number[]): boolean {
 }
 
 /**
- * The route the judgement chooses. `none` as the likeliest, alone or tied, runs no route. Among
- * the routes within `nearlyTied` of the likeliest, the one listed first in `createRouter` runs, so
- * the consumer's order, not the order of the decider's keys, settles a close call.
+ * The first route in the consumer's order that beats `none` and is within `nearlyTied` of the
+ * best score wins. If `none` wins or ties for first, no route qualifies.
  */
 function chooseRoute(judgement: RouteJudgement, routes: RouteQuestion['routes']): RouteChoice {
 	const none = judgement.routes[noRoute] ?? 0;
 	const best = Math.max(...routes.map(({ name }) => judgement.routes[name] ?? 0));
-	if (none >= best) return { decision: 'not_applicable', reason: 'no_route', confidence: none };
-	const chosen = routes.find(
-		({ name }) => (judgement.routes[name] ?? 0) >= best - nearlyTied - 1e-9,
-	);
-	if (!chosen) {
-		throw new UnrecoverableError('The decider judged none of the routes', {
-			cause: 'A judgement gives a probability for each route and for none.',
-		});
+	for (const { name } of routes) {
+		const confidence = judgement.routes[name] ?? 0;
+		if (confidence > none && confidence >= best - nearlyTied - 1e-9) {
+			return { decision: 'route', route: name, confidence, asked: false };
+		}
 	}
-	const confidence = judgement.routes[chosen.name] ?? 0;
-	return { decision: 'route', route: chosen.name, confidence, asked: false };
+	return { decision: 'not_applicable', reason: 'no_route', confidence: none };
 }
 
 type Continuation =

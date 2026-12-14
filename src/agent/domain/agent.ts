@@ -73,7 +73,8 @@ export type RouteChoice =
 	| { decision: 'route'; route: string; confidence: number; asked: boolean }
 	/**
 	 * `no_route` when none is the likeliest, alone or tied. `which_job` when several earlier requests
-	 * remain likely and the router could not ask the user or their answer left the job unclear.
+	 * remain likely and the router cannot ask, the answer is unclear, or the decider omits
+	 * continuation scores after a free-text answer.
 	 */
 	| { decision: 'not_applicable'; reason: 'no_route' | 'which_job'; confidence: number };
 

@@ -3589,8 +3589,9 @@ continues, with `new`, and words its own question to the user from the earlier r
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.
 - The order of the decider's scores never chooses a route. `none` tied for first place runs no
-  route. Routes within 0.075 of the likeliest are a close call, which the order the consumer
-  listed them in `createRouter` settles: the maintainer chose it on 2026-12-14 over running no
+  route. A route must beat `none` to enter a close call, so list order cannot promote a route
+  that the decider rates at or below no match. Among qualifying routes within 0.075 of the
+  best, the first in `createRouter` wins. The maintainer chose this on 2026-12-14 over running no
   route on a tie, which would refuse a request both routes accept, and over asking the user,
   since most close calls, such as `fix` against `code-workflow`, are between two ways of doing
   the same thing. A consumer lists the routes that only read first to have a close call read.

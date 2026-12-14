@@ -399,12 +399,13 @@ const { response, route } = await router.run('Why does the parser test fail?', {
 
 - `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` is the likeliest,
   alone or tied. No agent runs, `response` is empty and `confidence` is the probability of `none`.
-- Routes within 0.075 of the likeliest are a close call: the one listed first in `routes` runs,
-  so list the routes that only read before those that write if a close call should read.
+- Only routes that score strictly above `none` can run. Among those within 0.075 of the best
+  score, the first in `routes` wins. List read-only routes first to prefer them in close calls.
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
-  requests as the options. If it cannot ask or your reply still leaves several jobs likely,
-  it ends as `not_applicable` with `reason: 'which_job'`.
+  requests as the options. It returns `not_applicable` with `reason: 'which_job'` if it cannot
+  ask, if your reply leaves several jobs likely, or if the decider omits `continues` after
+  a free-text reply. A decider can use `fresh` to identify a new job explicitly.
   A request that clearly continues one of them reaches its route with that request added.
 - Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
   route runs them: it passes that session to the route and returns it in every response, a
