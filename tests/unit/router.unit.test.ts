@@ -115,11 +115,12 @@ describe('createRouter', () => {
 		});
 	});
 
-	it('runs no route on a tie for first place, whatever the order of the scores', async () => {
+	it('settles a close call by the order the routes were given, whatever the order of the scores', async () => {
 		for (const scores of [
 			{ fix: 0.45, explain: 0.45, none: 0.1 },
 			{ explain: 0.45, fix: 0.45, none: 0.1 },
-			{ fix: 0.45, explain: 0.1, none: 0.45 },
+			{ fix: 0.48, explain: 0.42, none: 0.1 },
+			{ fix: 0.475, explain: 0.4, none: 0.125 },
 		]) {
 			const { fix, explain, list } = routes();
 			const { decider } = scripted({ routes: scores });
@@ -128,18 +129,35 @@ describe('createRouter', () => {
 			const response = await router.run('Look at the parser.', { signal });
 
 			expect(response.route).toEqual({
-				decision: 'not_applicable',
-				reason: 'no_route',
-				confidence: scores.none,
+				decision: 'route',
+				route: 'explain',
+				confidence: scores.explain,
+				asked: false,
 			});
+			expect(explain.prompts).toEqual(['Look at the parser.']);
 			expect(fix.prompts).toEqual([]);
-			expect(explain.prompts).toEqual([]);
 		}
 	});
 
-	it('keeps a unique winner even with low confidence and rounded probabilities', async () => {
+	it('runs no route when none ties for first place', async () => {
+		const { fix, explain, list } = routes();
+		const { decider } = scripted({ routes: { fix: 0.45, explain: 0.1, none: 0.45 } });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Look at the parser.', { signal });
+
+		expect(response.route).toEqual({
+			decision: 'not_applicable',
+			reason: 'no_route',
+			confidence: 0.45,
+		});
+		expect(fix.prompts).toEqual([]);
+		expect(explain.prompts).toEqual([]);
+	});
+
+	it('keeps the likeliest route past a close call, even with low confidence', async () => {
 		const { fix, list } = routes();
-		const { decider } = scripted({ routes: { fix: 0.36, explain: 0.32, none: 0.31 } });
+		const { decider } = scripted({ routes: { fix: 0.4, explain: 0.3, none: 0.3 } });
 		const router = createRouter({ routes: list, decider, logger: logger() });
 
 		const response = await router.run('Look at the parser.', { signal });
@@ -147,7 +165,7 @@ describe('createRouter', () => {
 		expect(response.route).toEqual({
 			decision: 'route',
 			route: 'fix',
-			confidence: 0.36,
+			confidence: 0.4,
 			asked: false,
 		});
 		expect(fix.prompts).toEqual(['Look at the parser.']);

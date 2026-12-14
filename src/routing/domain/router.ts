@@ -67,6 +67,12 @@ const clearlyContinues = 0.8;
  * names one.
  */
 const alsoLikely = 0.05;
+/**
+ * Routes this close to the likeliest are a close call, which the order of the routes in
+ * `createRouter` settles. Chosen by the maintainer on 2026-12-14: Jev rounds to two decimals, and
+ * the coding routes `fix` and `code-workflow` came within 0.01 to 0.05 of each other in its runs.
+ */
+const nearlyTied = 0.075;
 /** At most this much of an earlier answer goes with a request that continues it. */
 const answerCharacters = 2_000;
 /** At most this many earlier exchanges are judged, the latest ones. */
@@ -79,7 +85,7 @@ const whichJob = 'Which earlier request does this continue?';
 /**
  * Chooses, for each request, the route that runs it, and runs it: an `Agent` a consumer runs as
  * any other. It asks the user which earlier request a request continues when two are both
- * likely, through `RunOptions.ask`. If the job remains unclear or no single route wins, the run
+ * likely, through `RunOptions.ask`. If the job remains unclear or `none` is the likeliest, the run
  * completes as `not_applicable` with an empty `response` and `route` saying why.
  *
  * Its conversation is the requests it routed and what each run answered, so a request that
@@ -202,7 +208,7 @@ export async function decide(
 				signal,
 			);
 			return {
-				choice: askedChoice(chooseRoute(again)),
+				choice: askedChoice(chooseRoute(again, question.routes)),
 				prompt,
 				request: question.request,
 				continues: asked.exchange,
@@ -218,14 +224,14 @@ export async function decide(
 		if (named.kind === 'ambiguous') return unclearJob(words, named.top);
 		const { exchange } = named;
 		return {
-			choice: askedChoice(chooseRoute(again)),
+			choice: askedChoice(chooseRoute(again, question.routes)),
 			prompt: exchange ? withEarlier(words, exchange) : words,
 			request: words,
 			...(exchange ? { continues: exchange } : {}),
 		};
 	}
 
-	const choice = chooseRoute(judgement);
+	const choice = chooseRoute(judgement, question.routes);
 	const { request } = question;
 	if (choice.decision === 'not_applicable') return { choice, prompt: request, request };
 	// The earlier request goes with it even to the route that ran it: that route's latest turn may
@@ -309,23 +315,25 @@ function sumsToOne(probabilities: number[]): boolean {
 	return Math.abs(sum - 1) <= 0.01 + Number.EPSILON;
 }
 
-function chooseRoute(judgement: RouteJudgement): RouteChoice {
-	const [best, second] = Object.entries(judgement.routes).sort(([, a], [, b]) => b - a);
-	if (!best) {
+/**
+ * The route the judgement chooses. `none` as the likeliest, alone or tied, runs no route. Among
+ * the routes within `nearlyTied` of the likeliest, the one listed first in `createRouter` runs, so
+ * the consumer's order, not the order of the decider's keys, settles a close call.
+ */
+function chooseRoute(judgement: RouteJudgement, routes: RouteQuestion['routes']): RouteChoice {
+	const none = judgement.routes[noRoute] ?? 0;
+	const best = Math.max(...routes.map(({ name }) => judgement.routes[name] ?? 0));
+	if (none >= best) return { decision: 'not_applicable', reason: 'no_route', confidence: none };
+	const chosen = routes.find(
+		({ name }) => (judgement.routes[name] ?? 0) >= best - nearlyTied - 1e-9,
+	);
+	if (!chosen) {
 		throw new UnrecoverableError('The decider judged none of the routes', {
 			cause: 'A judgement gives a probability for each route and for none.',
 		});
 	}
-	const [name, confidence] = best;
-	if (name === noRoute || second?.[1] === confidence) {
-		// A tie cannot authorise a route by key order. The confidence still belongs to none.
-		return {
-			decision: 'not_applicable',
-			reason: 'no_route',
-			confidence: judgement.routes[noRoute] ?? 0,
-		};
-	}
-	return { decision: 'route', route: name, confidence, asked: false };
+	const confidence = judgement.routes[chosen.name] ?? 0;
+	return { decision: 'route', route: chosen.name, confidence, asked: false };
 }
 
 type Continuation =

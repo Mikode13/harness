@@ -72,7 +72,7 @@ export type RouteChoice =
 	/** It ran `route`. `asked` when it asked the user which earlier request the run continues first. */
 	| { decision: 'route'; route: string; confidence: number; asked: boolean }
 	/**
-	 * `no_route` when none wins or the top scores tie. `which_job` when several earlier requests
+	 * `no_route` when none is the likeliest, alone or tied. `which_job` when several earlier requests
 	 * remain likely and the router could not ask the user or their answer left the job unclear.
 	 */
 	| { decision: 'not_applicable'; reason: 'no_route' | 'which_job'; confidence: number };

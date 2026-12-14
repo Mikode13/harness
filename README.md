@@ -397,8 +397,10 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
   ```
 
-- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` wins or the highest
-  scores tie. No agent runs, `response` is empty and `confidence` is the probability of `none`.
+- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` is the likeliest,
+  alone or tied. No agent runs, `response` is empty and `confidence` is the probability of `none`.
+- Routes within 0.075 of the likeliest are a close call: the one listed first in `routes` runs,
+  so list the routes that only read before those that write if a close call should read.
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
   requests as the options. If it cannot ask or your reply still leaves several jobs likely,

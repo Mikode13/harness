@@ -663,7 +663,8 @@ When two earlier requests are both likely and neither is clearly ahead, the rout
 through `RunOptions.ask` and records the question like any other. It asks the decider again with
 the selected request alone or, for a free-text answer, with the requests it offered. If it
 cannot ask or the answer leaves the job ambiguous, it returns `not_applicable` with `which_job`.
-If `none` wins or the highest route scores tie, it returns `not_applicable` with `no_route`.
+If `none` is the likeliest, alone or tied, it returns `not_applicable` with `no_route`. Among the
+routes within 0.075 of the likeliest, the one listed first in `createRouter` runs.
 Otherwise it runs the likeliest route with the run's options, its session, the one they name
 or the router's own, and no `onRecord`, since its own
 record holds the run, and returns the route's response with `route` and the whole run's

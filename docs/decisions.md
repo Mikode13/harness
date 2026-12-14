@@ -3588,9 +3588,13 @@ continues, with `new`, and words its own question to the user from the earlier r
   [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.
-- Only a unique winner can run. An exact tie for first place returns `no_route` so that the
-  order of the scores cannot decide whether an agent gets to change files. Even a low score
-  can win outright. A minimum confidence waits for enough examples to set one.
+- The order of the decider's scores never chooses a route. `none` tied for first place runs no
+  route. Routes within 0.075 of the likeliest are a close call, which the order the consumer
+  listed them in `createRouter` settles: the maintainer chose it on 2026-12-14 over running no
+  route on a tie, which would refuse a request both routes accept, and over asking the user,
+  since most close calls, such as `fix` against `code-workflow`, are between two ways of doing
+  the same thing. A consumer lists the routes that only read first to have a close call read.
+  Even a low score can win. A minimum confidence waits for enough examples to set one.
   `hinted-job-readme`, where Jev runs a route for a job none fits, is a known failure kept
   to compare deciders on.
 - A routed run's `Tokens` count only the route. On 2026-12-14 the maintainer confirmed that
