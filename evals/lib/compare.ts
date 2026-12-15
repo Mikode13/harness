@@ -227,6 +227,7 @@ export interface Measurement {
 		profile: string;
 		path: string;
 		roles?: unknown;
+		efforts?: readonly string[];
 		judges: readonly string[];
 	};
 	summaries: Record<string, RunSummary[]>;
@@ -255,7 +256,13 @@ export function sideOf(
 	const [first] = measurements;
 	if (first === undefined) return { ...side, problems: ['No measurement was given'] };
 	const settings = ({ meta }: Measurement) =>
-		JSON.stringify([meta.profile, meta.path, meta.roles ?? null, [...meta.judges].sort()]);
+		JSON.stringify([
+			meta.profile,
+			meta.path,
+			meta.roles ?? null,
+			meta.efforts ?? null,
+			[...meta.judges].sort(),
+		]);
 	for (const measurement of measurements) {
 		const { folder, meta } = measurement;
 		if (measurements.length > 1 && meta.dirty) {
@@ -265,7 +272,7 @@ export function sideOf(
 		}
 		if (settings(measurement) !== settings(first)) {
 			side.problems.push(
-				`${folder} ran other roles, path or judges than ${first.folder}, so its numbers do not mix`,
+				`${folder} ran other roles, efforts, path or judges than ${first.folder}, so its numbers do not mix`,
 			);
 		}
 		for (const [task, runs] of Object.entries(measurement.summaries)) {

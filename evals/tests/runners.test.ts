@@ -162,6 +162,36 @@ describe('runTask on the agent path', () => {
 	});
 });
 
+describe('runTask on the agent path with an effort for each prompt', () => {
+	it('builds the agent again before each prompt at its effort, keeping the conversation', async () => {
+		const create = vi.fn<
+			(request: { reasoning?: { effort?: string }; input?: unknown[] }) => Promise<unknown>
+		>(() => Promise.resolve(says('Nothing to change.')));
+		vi.mocked(OpenAI).mockImplementation(function () {
+			return { responses: { create } } as unknown as OpenAI;
+		});
+		const task = loadTask('session');
+		const efforts = task.prompts.map((_, index) => (index % 2 === 0 ? 'low' : 'high'));
+		const result = await runTask(task, {
+			...settings(),
+			path: 'agent',
+			roles: {
+				executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'medium' },
+			},
+			efforts,
+			pauseMinutes: 0,
+		});
+		workspaces.push(result.workspace);
+
+		expect(result.prompts).toHaveLength(task.prompts.length);
+		expect(create.mock.calls.map(([request]) => request.reasoning?.effort)).toEqual(efforts);
+		// Each prompt goes on from the conversation before it: the history grows, call by call.
+		const sent = create.mock.calls.map(([request]) => request.input?.length ?? 0);
+		expect(sent).toEqual([...sent].sort((a, b) => a - b));
+		expect(new Set(sent).size).toBe(sent.length);
+	});
+});
+
 describe('runPlan', () => {
 	it('stops at the plan, and keeps it for the judges', async () => {
 		everyRoleSays(doneAndApproved);
