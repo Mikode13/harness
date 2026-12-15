@@ -140,10 +140,13 @@ describe('runCommandProcess', () => {
 	});
 
 	it('forgets a group it could not confirm gone once the system says it is', async () => {
-		// With no time for the kill to take, the group is still there when it is checked.
+		// With no time for the kill to take, the group is still there when it is checked. It loops
+		// on a builtin, so the group is the shell alone, which this process reaps: a `sleep` killed
+		// with it would be an orphan, left in the group as a zombie until the system's init reaps
+		// it, which in some containers takes seconds.
 		const result = await runCommandProcess(
 			'sh',
-			['-c', "trap '' TERM; echo $$ > leader; while :; do sleep 0.05; done"],
+			['-c', "trap '' TERM; echo $$ > leader; while :; do :; done"],
 			{
 				cwd: folder,
 				env,
