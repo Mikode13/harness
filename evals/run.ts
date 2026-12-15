@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isLLMReasoningEffortOf } from '../src/index.ts';
 import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
@@ -9,6 +10,7 @@ import {
 	type Profile,
 	profiles,
 	rolesFromArguments,
+	rolesOf,
 	runFolder,
 	runPlan,
 	runReview,
@@ -23,12 +25,16 @@ import { removeWorkspace } from './lib/workspace.ts';
 const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile default|anthropic|openai]
                   [--path workflow|agent] [--model provider:model:effort]
                   [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
-                  [--pause-minutes <n>] [--keep-workspaces] [--skip-preflight]
+                  [--pause-minutes <n>] [--efforts <effort>,<effort>,...]
+                  [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
 evals/results/<time>-<profile>-<path>/. --path agent carries a whole task out with one agent on
 the executor's model instead of the workflow, and skips the plan and review tasks. --model puts
 every role, and that agent, on one model; --role puts one role on its own, after --model.
+--efforts, with --path agent, gives that agent one effort for each of a task's prompts, and builds
+it again from its saved conversation before each prompt after the first: what changing the effort
+mid-conversation costs through the cache, against the same efforts all alike.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
 the roles need are set and accepted, and asks each judge on a subscription for a word, to check
 that its command line is logged in and has usage left; --skip-preflight leaves that out. The roles need the API keys
@@ -49,6 +55,7 @@ const { values } = parseArgs({
 		role: { type: 'string', multiple: true },
 		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
+		efforts: { type: 'string' },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },
 		help: { type: 'boolean', default: false },
@@ -92,6 +99,26 @@ const tasks = path === 'agent' ? chosenTasks.filter(task => task.kind === 'task'
 for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 	process.stdout.write(`Skipping ${task.name}: --path agent runs whole tasks only\n`);
 }
+const givenEfforts = values.efforts?.split(',');
+let efforts: RunSettings['efforts'];
+if (givenEfforts !== undefined) {
+	if (path !== 'agent') fail('--efforts needs --path agent');
+	// Checked now: the agent is built again for each prompt, so a wrong one would fail only after
+	// the prompts before it were paid for.
+	const { provider } = rolesOf({ profile, ...(roles ? { roles } : {}) }).executor;
+	efforts = givenEfforts.map(effort =>
+		isLLMReasoningEffortOf(provider, effort)
+			? effort
+			: fail(`--efforts: "${effort}" is not a reasoning effort of ${provider}`),
+	);
+	for (const task of tasks) {
+		if (task.prompts.length !== efforts.length) {
+			fail(
+				`--efforts gives ${String(efforts.length)} efforts, and ${task.name} has ${String(task.prompts.length)} prompts`,
+			);
+		}
+	}
+}
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
 if (!values['skip-preflight']) {
@@ -119,6 +146,7 @@ writeFileSync(
 			profile,
 			path,
 			...(roles ? { roles } : {}),
+			...(efforts ? { efforts } : {}),
 			runs,
 			judges: chosenJudges,
 			tasks: tasks.map(task => task.name),
@@ -143,6 +171,7 @@ for (const task of tasks) {
 			folder,
 			judges: chosenJudges,
 			...(pauseMinutes === undefined ? {} : { pauseMinutes }),
+			...(efforts ? { efforts } : {}),
 		};
 		const result: EvalResult =
 			task.kind === 'task'

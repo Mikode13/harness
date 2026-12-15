@@ -3599,3 +3599,42 @@ continues, with `new`, and words its own question to the user from the earlier r
   stopped or completed, as the answer the router keeps. The maintainer asked for it on
   [#193](https://github.com/Mikode13/harness/pull/193#issuecomment-7657274811); discovering,
   composing and saving workflows at run time is #194.
+
+## Changing the effort per message waits until it leaves beta
+
+tags: #mikode-harness #cost #prompt-caching
+
+**Decision:** the harness does not use Anthropic's per-message effort. It stays on the radar. It
+is reconsidered when it leaves beta, or when OpenAI offers an equivalent. Whether #201 changes
+the effort inside a conversation, or fixes it when the conversation starts, is decided from a
+measurement of what a change costs through the cache.
+
+**Context:** #201 adapts each role's effort to the task's complexity. `ClaudeLLMClient` sends the
+effort in each request's `output_config.effort`. Anthropic documents that changing it between two
+requests of one conversation invalidates the cached messages, as changing thinking does. On some
+models it also invalidates the cached tools and system prompt. The cache is what lowers the cost
+of the runs most, so the maintainer asked on 2026-12-15 to measure how much a change costs
+before choosing. `--efforts` on the evals' `agent` path measures it on each provider. Whether
+OpenAI's cache survives a change of `reasoning.effort` is not documented, and that measurement
+shows it too.
+
+Anthropic offers a way to change effort that keeps the cache: a `system` message in `messages`
+with empty `content` and an `output_config.effort`, behind the beta
+`mid-conversation-output-config-2026-07-01`. It works on Claude Fable 5.2 and 5.1, Claude Opus 5.5
+and 5, Claude Sonnet 5.5 and Claude Haiku 5.5, with thinking on.
+
+**Alternatives considered:**
+
+- **Adopting the per-message effort now.** Not chosen by the maintainer: it is a beta, only on
+  Anthropic, and the harness keeps both providers behind one contract. It would make the change
+  of effort cost nothing on Claude only.
+- **Fixing the effort per route or role when the conversation starts.** It keeps the cache
+  whole, since it never changes inside a conversation. It is the option the measurement decides
+  on.
+
+**Consequences:**
+
+- #201's verification starts with the measurement: `session` on the `agent` path, with the
+  efforts changing between prompts and all alike, on each provider.
+- When the per-message effort leaves beta, or OpenAI offers one, the cost the measurement finds
+  is what adopting it would save.

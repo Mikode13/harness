@@ -800,14 +800,16 @@ describe('sideOf', () => {
 				measurement('night', { bugfix: [run(1)] }),
 				measurement('other', {}, { commit: 'b' }),
 				measurement('anthropic', {}, { profile: 'anthropic' }),
+				measurement('changing', {}, { efforts: ['low', 'high', 'low'] }),
 				measurement('dirty', {}, { dirty: true }),
 			],
 			(first, second) => first === second,
 		);
 
-		expect(side.problems).toHaveLength(3);
+		expect(side.problems).toHaveLength(4);
 		expect(side.problems.join('\n')).toMatch(/other ran another harness/u);
 		expect(side.problems.join('\n')).toMatch(/anthropic ran other roles/u);
+		expect(side.problems.join('\n')).toMatch(/changing ran other roles, efforts/u);
 		expect(side.problems.join('\n')).toMatch(/dirty ran with uncommitted changes/u);
 	});
 });
