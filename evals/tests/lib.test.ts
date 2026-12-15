@@ -455,16 +455,22 @@ describe('rolesFromArguments', () => {
 describe('cacheLifetimesFromArguments', () => {
 	it("keeps every role on Anthropic for the lifetime given alone, then each role's on its own", () => {
 		// The default mix: OpenAI plans and executes, Anthropic reviews.
-		expect(cacheLifetimesFromArguments(['1h'], { profile: 'default' })).toEqual({
+		expect(cacheLifetimesFromArguments(['1h'], { profile: 'default', path: 'workflow' })).toEqual({
 			reviewer: '1h',
 		});
-		expect(cacheLifetimesFromArguments(['1h', 'planner=5m'], { profile: 'anthropic' })).toEqual({
+		expect(
+			cacheLifetimesFromArguments(['1h', 'planner=5m'], { profile: 'anthropic', path: 'workflow' }),
+		).toEqual({
 			executor: '1h',
 			reviewer: '1h',
 		});
 		// Five minutes is the default: given or not, the measurement is the same.
-		expect(cacheLifetimesFromArguments(['5m'], { profile: 'anthropic' })).toBeUndefined();
-		expect(cacheLifetimesFromArguments([], { profile: 'anthropic' })).toBeUndefined();
+		expect(
+			cacheLifetimesFromArguments(['5m'], { profile: 'anthropic', path: 'workflow' }),
+		).toBeUndefined();
+		expect(
+			cacheLifetimesFromArguments([], { profile: 'anthropic', path: 'workflow' }),
+		).toBeUndefined();
 	});
 
 	it.each([
@@ -473,7 +479,23 @@ describe('cacheLifetimesFromArguments', () => {
 		['a role on OpenAI', ['planner=1h']],
 		['two equals signs', ['reviewer=1h=5m']],
 	])('refuses %s', (_, given) => {
-		expect(() => cacheLifetimesFromArguments(given, { profile: 'default' })).toThrow();
+		expect(() =>
+			cacheLifetimesFromArguments(given, { profile: 'default', path: 'workflow' }),
+		).toThrow();
+	});
+
+	it('records the same lifetimes the same way, whatever their order, and only for roles that run', () => {
+		const workflow = { profile: 'anthropic', path: 'workflow' } as const;
+		expect(
+			JSON.stringify(cacheLifetimesFromArguments(['reviewer=1h', 'executor=1h'], workflow)),
+		).toBe(JSON.stringify(cacheLifetimesFromArguments(['executor=1h', 'reviewer=1h'], workflow)));
+		expect(cacheLifetimesFromArguments(['1h'], { profile: 'anthropic', path: 'agent' })).toEqual({
+			executor: '1h',
+		});
+		// On the default mix the agent of --path agent runs on OpenAI: an hour would change nothing.
+		expect(() =>
+			cacheLifetimesFromArguments(['1h'], { profile: 'default', path: 'agent' }),
+		).toThrow(/--path agent/u);
 	});
 
 	it('prices the steps of each role kept for an hour apart, its explorers as before', () => {

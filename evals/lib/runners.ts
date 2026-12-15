@@ -156,9 +156,11 @@ export function rolesFromArguments(
  */
 export function cacheLifetimesFromArguments(
 	given: readonly string[],
-	settings: Pick<RunSettings, 'profile' | 'roles'>,
+	settings: Pick<RunSettings, 'profile' | 'roles' | 'path'>,
 ): RoleCacheLifetimes | undefined {
 	const roles = rolesOf(settings);
+	// One agent on the executor's model carries out the `agent` path: the other roles never run.
+	const running = settings.path === 'agent' ? (['executor'] as const) : roleNames;
 	const lifetimeOf = (text: string): CacheLifetime => {
 		if (text !== '5m' && text !== '1h')
 			throw new Error(`"${text}" is not a cache lifetime, 5m or 1h`);
@@ -183,8 +185,18 @@ export function cacheLifetimesFromArguments(
 		}
 		chosen[role] = lifetimeOf(second);
 	}
-	const hourLong = Object.entries(chosen).filter(([, lifetime]) => lifetime === '1h');
-	return hourLong.length === 0 ? undefined : Object.fromEntries(hourLong);
+	// In the roles' own order, so the same lifetimes given in another order are the same setting.
+	const hourLong = running.filter(role => chosen[role] === '1h');
+	if (hourLong.length === 0) {
+		if (Object.values(chosen).includes('1h')) {
+			// Only the `agent` path leaves roles out: its agent is the executor.
+			throw new Error(
+				`--cache-lifetime keeps nothing for an hour on --path agent: its agent is the executor, on ${roles.executor.provider}`,
+			);
+		}
+		return undefined;
+	}
+	return Object.fromEntries(hourLong.map(role => [role, '1h' as const]));
 }
 
 /** Each role's provider, model and effort: the profile's, with the run's `roles` over them. */

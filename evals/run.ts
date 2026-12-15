@@ -93,6 +93,7 @@ let cacheLifetimes: ReturnType<typeof cacheLifetimesFromArguments>;
 try {
 	cacheLifetimes = cacheLifetimesFromArguments(values['cache-lifetime'] ?? [], {
 		profile,
+		path,
 		...(roles ? { roles } : {}),
 	});
 } catch (error) {
