@@ -167,6 +167,8 @@ export function cacheLifetimesFromArguments(
 		return text;
 	};
 	const chosen: RoleCacheLifetimes = {};
+	// Whether an hour was asked for at all: one that ends up on no running role changes nothing.
+	const hourAsked = given.some(each => each.split('=').at(-1) === '1h');
 	for (const each of given) {
 		const [first, second, ...rest] = each.split('=');
 		if (first === undefined || rest.length > 0)
@@ -188,10 +190,9 @@ export function cacheLifetimesFromArguments(
 	// In the roles' own order, so the same lifetimes given in another order are the same setting.
 	const hourLong = running.filter(role => chosen[role] === '1h');
 	if (hourLong.length === 0) {
-		if (Object.values(chosen).includes('1h')) {
-			// Only the `agent` path leaves roles out: its agent is the executor.
+		if (hourAsked) {
 			throw new Error(
-				`--cache-lifetime keeps nothing for an hour on --path agent: its agent is the executor, on ${roles.executor.provider}`,
+				`--cache-lifetime keeps nothing for an hour: no role it names runs on Anthropic${settings.path === 'agent' ? ' on --path agent, whose agent is the executor' : ''}`,
 			);
 		}
 		return undefined;

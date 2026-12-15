@@ -496,6 +496,10 @@ describe('cacheLifetimesFromArguments', () => {
 		expect(() =>
 			cacheLifetimesFromArguments(['1h'], { profile: 'default', path: 'agent' }),
 		).toThrow(/--path agent/u);
+		// Nor on OpenAI alone, whatever the path.
+		expect(() =>
+			cacheLifetimesFromArguments(['1h'], { profile: 'openai', path: 'workflow' }),
+		).toThrow(/keeps nothing for an hour/u);
 	});
 
 	it('prices the steps of each role kept for an hour apart, its explorers as before', () => {
