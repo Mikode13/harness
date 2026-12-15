@@ -459,10 +459,11 @@ describe('cacheLifetimesFromArguments', () => {
 			reviewer: '1h',
 		});
 		expect(cacheLifetimesFromArguments(['1h', 'planner=5m'], { profile: 'anthropic' })).toEqual({
-			planner: '5m',
 			executor: '1h',
 			reviewer: '1h',
 		});
+		// Five minutes is the default: given or not, the measurement is the same.
+		expect(cacheLifetimesFromArguments(['5m'], { profile: 'anthropic' })).toBeUndefined();
 		expect(cacheLifetimesFromArguments([], { profile: 'anthropic' })).toBeUndefined();
 	});
 

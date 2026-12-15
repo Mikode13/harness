@@ -148,7 +148,9 @@ export function rolesFromArguments(
 
 /**
  * The cache lifetimes a command line asks for: each of `given`, as `lifetime` for every role on
- * Anthropic, or `role=lifetime` for that role, after the ones before it.
+ * Anthropic, or `role=lifetime` for that role, after the ones before it. Five minutes is the
+ * default, so only the roles kept for an hour are kept: a measurement given `5m` is one given
+ * nothing, and joins it.
  *
  * @throws {Error} naming what is malformed, or a role named that runs on OpenAI.
  */
@@ -181,7 +183,8 @@ export function cacheLifetimesFromArguments(
 		}
 		chosen[role] = lifetimeOf(second);
 	}
-	return Object.keys(chosen).length === 0 ? undefined : chosen;
+	const hourLong = Object.entries(chosen).filter(([, lifetime]) => lifetime === '1h');
+	return hourLong.length === 0 ? undefined : Object.fromEntries(hourLong);
 }
 
 /** Each role's provider, model and effort: the profile's, with the run's `roles` over them. */
