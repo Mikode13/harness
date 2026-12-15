@@ -928,6 +928,36 @@ describe('ClaudeLLMClient compaction', () => {
 		});
 	});
 
+	it('keeps every cache mark for an hour when told, so none comes after a shorter one', async () => {
+		const { create } = createSdk(response());
+
+		await new ClaudeLLMClient({
+			model: 'sonnet',
+			cacheLifetime: '1h',
+			systemPrompt: 'Be brief.',
+			logger: { warn: vi.fn() },
+		}).send({ context: [userMessage('prompt')], tools: [], compactAt: 150_000 }, signal);
+
+		expect(create.mock.calls[0]?.[0]).toMatchObject({
+			system: [
+				{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral', ttl: '1h' } },
+			],
+			cache_control: { type: 'ephemeral', ttl: '1h' },
+		});
+	});
+
+	it('refuses a cache lifetime Claude does not have', () => {
+		expect(
+			() =>
+				new ClaudeLLMClient({
+					model: 'sonnet',
+					cacheLifetime: '15m',
+					systemPrompt: 'Be brief.',
+					logger: { warn: vi.fn() },
+				}),
+		).toThrow(InvalidAgentConfigError);
+	});
+
 	it('sends an empty system prompt as a string, since Claude rejects an empty text block', async () => {
 		const { create } = createSdk(response());
 

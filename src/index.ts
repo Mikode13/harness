@@ -23,6 +23,8 @@ export {
 	type RoleTokens,
 	type RoleAgents,
 	type RoleModels,
+	type RoleCacheLifetimes,
+	type CacheLifetime,
 	type CompactionMode,
 } from './factory/infrastructure/agentLLMFactory.ts';
 export type { FileTool, WorkspaceOptions } from './tools/infrastructure/fileTools.ts';
