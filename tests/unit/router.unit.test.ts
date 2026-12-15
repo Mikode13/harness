@@ -547,6 +547,57 @@ describe('createRouter', () => {
 		}
 	});
 
+	it('reads scores rounded to two decimals that fall short of one by their rounding', async () => {
+		const { fix, list } = routes();
+		const review = routeAgent('Reviewed.');
+		const docs = routeAgent('Documented.');
+		const { decider } = scripted({
+			// 0.9705, three of 0.0049 and 0.0148, rounded to two decimals.
+			routes: { explain: 0, fix: 0.97, review: 0, docs: 0, none: 0.01 },
+		});
+		const router = createRouter({
+			routes: [
+				...list,
+				{ name: 'review', description: 'Reviews a change.', agent: review.agent },
+				{ name: 'docs', description: 'Writes documentation.', agent: docs.agent },
+			],
+			decider,
+			logger: logger(),
+		});
+
+		const response = await router.run('Fix it.', { signal });
+
+		expect(response.route).toMatchObject({ route: 'fix' });
+		expect(fix.prompts).toEqual(['Fix it.']);
+	});
+
+	it('reads continuation scores over several earlier requests within their rounding, and no further', async () => {
+		const fresh = (earlier: number) => ({
+			routes: toFix.routes,
+			continues: { earlier: Array<number>(earlier).fill(0), fresh: 1 },
+		});
+		const requests = ['One.', 'Two.', 'Three.', 'Four.', 'Five.'];
+		const after = async (continues: { earlier: number[]; fresh: number }) => {
+			const { fix, list } = routes();
+			const { decider } = scripted(toFix, fresh(1), fresh(2), fresh(3), fresh(4), {
+				routes: toFix.routes,
+				continues,
+			});
+			const router = createRouter({ routes: list, decider, logger: logger() });
+			for (const request of requests) await router.run(request, { signal });
+			return { fix, run: router.run('Go on.', { signal }) };
+		};
+
+		// Four of 0.004, 0.964 and 0.02, rounded to two decimals: 0.98 over six probabilities.
+		const rounded = await after({ earlier: [0, 0, 0, 0, 0.96], fresh: 0.02 });
+		await rounded.run;
+		expect(rounded.fix.prompts.at(-1)).toBe(continuing('Go on.', 'Five.', fixed));
+
+		const short = await after({ earlier: [0, 0, 0, 0, 0.94], fresh: 0.02 });
+		await expect(short.run).rejects.toBeInstanceOf(UnrecoverableError);
+		expect(short.fix.prompts).toHaveLength(requests.length);
+	});
+
 	it('refuses a judgement without any of its routes', async () => {
 		const { list } = routes();
 		const router = createRouter({

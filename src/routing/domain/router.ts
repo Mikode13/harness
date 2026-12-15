@@ -35,7 +35,8 @@ export interface RouteQuestion {
  * probability that no route can do what the request asks. `continues`, given only when there
  * are earlier exchanges, has, for each of them in the same order, the probability that the
  * request continues it, and in `fresh` that it continues none. Each distribution must sum to
- * one, allowing a rounding error of up to 0.01. After a free-text clarification, omitting
+ * one, allowing half of 0.01 per probability for rounding to two decimals: 0.015 for two routes
+ * and `none`. After a free-text clarification, omitting
  * `continues` leaves the job unresolved.
  */
 export interface RouteJudgement {
@@ -74,6 +75,8 @@ const alsoLikely = 0.05;
  * the coding routes `fix` and `code-workflow` came within 0.01 to 0.05 of each other in its runs.
  */
 const nearlyTied = 0.075;
+/** How far a probability rounded to two decimals can be from its value. */
+const roundingPerProbability = 0.005;
 /** At most this much of an earlier answer goes with a request that continues it. */
 const answerCharacters = 2_000;
 /** At most this many earlier exchanges are judged, the latest ones. */
@@ -312,10 +315,14 @@ function isProbability(value: unknown): value is number {
 	return typeof value === 'number' && value >= 0 && value <= 1;
 }
 
+/**
+ * Whether the probabilities total one within their rounding. Each rounded to two decimals is off
+ * by at most half of 0.01, so their total by that much per probability: near-zero scores that all
+ * round to 0 leave it short. Keep the original scores for ranking and confidence.
+ */
 function sumsToOne(probabilities: number[]): boolean {
-	// Rounded scores can total 0.99 or 1.01. Keep the original scores for ranking and confidence.
 	const sum = probabilities.reduce((total, probability) => total + probability, 0);
-	return Math.abs(sum - 1) <= 0.01 + Number.EPSILON;
+	return Math.abs(sum - 1) <= roundingPerProbability * probabilities.length + 1e-9;
 }
 
 /**

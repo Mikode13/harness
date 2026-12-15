@@ -420,7 +420,8 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   to keep them in. Jev's usage is not in `tokens`.
 - A custom decider must score every route and `none`, with no other names. Each distribution
   (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
-  sum to 1 within 0.01 for rounding. Invalid scores end the run with an `UnrecoverableError`.
+  sum to 1 within 0.005 per value, the most that rounding each to two decimals moves the total.
+  Invalid scores end the run with an `UnrecoverableError`.
 
 ### Validating factory options
 

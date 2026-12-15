@@ -656,7 +656,8 @@ registered the turn left no session that remembers it. On exhaustion it throws
 asks its `RouteDecider` once, with the request, the latest eight requests it routed and their
 answers, and the routes' names and descriptions. Each judgement must score exactly those routes
 and `none`. Each distribution, including any continuation scores with `fresh`, must contain
-probabilities in [0, 1] that sum to one within 0.01 for rounding. A malformed judgement raises
+probabilities in [0, 1] that sum to one within 0.005 per probability, the most that rounding
+each to two decimals moves the total. A malformed judgement raises
 `UnrecoverableError` before a route runs.
 
 When two earlier requests are both likely and neither is clearly ahead, the router asks which
