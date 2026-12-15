@@ -123,11 +123,13 @@ export class CodexAgent implements Agent {
 	constructor({
 		model,
 		autoApprove = false,
+		readOnly = false,
 		reasoningEffort = 'high',
 		logger,
 	}: {
 		model: string;
 		autoApprove?: boolean;
+		readOnly?: boolean;
 		reasoningEffort?: string;
 		logger: ILogger;
 	}) {
@@ -155,9 +157,13 @@ export class CodexAgent implements Agent {
 			this.thread = sdk.startThread({
 				model,
 				modelReasoningEffort: reasoningEffort,
-				...(autoApprove
-					? { approvalPolicy: 'never' as const, sandboxMode: 'danger-full-access' as const }
-					: {}),
+				// Read-only wins over `autoApprove`: Codex's sandbox refuses every write, and with no
+				// one to ask, a command that would need approval is refused rather than run.
+				...(readOnly
+					? { approvalPolicy: 'never' as const, sandboxMode: 'read-only' as const }
+					: autoApprove
+						? { approvalPolicy: 'never' as const, sandboxMode: 'danger-full-access' as const }
+						: {}),
 			});
 		} catch (error) {
 			// Not recoverable, unlike a request: a thread the SDK refused to open at all is

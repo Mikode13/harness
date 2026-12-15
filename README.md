@@ -84,6 +84,8 @@ persistent conversation service.
   when two are both likely, and passes that request and its answer to the route as context. It
   decides with Jev, TypeSafe AI's model of typed answers, by
   default.
+  `createDefaultRouter` builds one with the routes every conversation starts from: `chat`,
+  which talks and reads the project but changes nothing, and `coding`, the orchestrator.
 - **Progress events**: engines report activity through a typed `ProgressEvent`
   callback, separate from the final response, so a caller decides how to render activity
   and the agent's answer. Available events depend on the path; the model API path does
@@ -195,6 +197,12 @@ try {
 	if (error instanceof UnrecoverableError) console.error(error.message, error.cause, error.tokens);
 }
 ```
+
+`readOnly: true` lets an agent of `createAgent` read files but not change them, whatever
+`autoApprove` says: Claude Code is offered only `Read`, `Glob` and `Grep`, and Codex runs in its
+read-only sandbox, where a command may still run but cannot write. Neither is held to the
+project's folder or kept from its secrets the way a workspace holds a model API agent: what
+each may read is its SDK's own policy.
 
 `ProgressEvent` is the public seam for live activity; rendering it is the
 consumer's decision, not the harness's. `cli/progressEventFormatter.ts` is one
@@ -398,7 +406,9 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   ```
 
 - `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when no route can do what the
-  request asks: the run completes with an empty `response`, and nothing runs.
+  request asks: nothing runs, and the run completes with `noRouteAnswer` as its `response`, which
+  tells the user none of the agents or workflows here can do it. The router goes on with the next
+  request.
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
   requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
@@ -415,6 +425,36 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   a route answered can quote the repository or a command's output. Pass a `decider` of your own
   to keep them in. Jev's usage is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
   its tests.
+
+#### The routes every conversation starts from
+
+`createDefaultRouter` builds a router with two routes, then the consumer's own, so each client
+sends every turn of a conversation, the first included, to the agent it returns:
+
+- `chat` talks with the user: it answers, explains, discusses and gives opinions. It can read
+  the project's files but changes nothing.
+- `coding` changes the project: the planner → executor → reviewer orchestrator.
+
+```ts
+import { createDefaultRouter } from '@mikode13/harness';
+
+const router = await createDefaultRouter({
+	workspace: { roots: [{ path: process.cwd(), access: 'write' }] },
+	routes: [{ name: 'interview-analysis', description: '…', agent: interviews }],
+});
+```
+
+- `access` is `'model-api'` by default: chat is a `createLLMAgent` with the file tools of the
+  workspace, every root turned to `read`, and coding a `createLLMOrchestrator` on it.
+  `'agent-sdk'` builds them on the Agent SDKs and the current working directory instead: chat
+  is a read-only `createAgent` and coding a `createOrchestrator`. It takes no `workspace`.
+- `provider` runs every default route on one provider. By default chat runs on Anthropic, and
+  coding on the orchestrator's default mix.
+- `coding: false` leaves coding out: chat and the consumer's routes still run, and a request
+  for a change runs no route.
+- `autoApprove` reaches only coding.
+- The consumer's routes come after the default ones and may not take their names. A close call
+  between routes goes to the one listed first, so the default routes win it.
 
 ### Validating factory options
 

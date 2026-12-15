@@ -286,7 +286,9 @@ each route and for `none`, and, with earlier exchanges, for each one the request
 the requests it routed with their answers; and `decide`, the policy it applies, which the evals
 run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
 questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
-`RecordingAgent` outermost and defaults the decider to Jev.
+`RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
+every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, and
+hands them with the consumer's to `createRouter`.
 
 ### `src/recovery/`
 
@@ -456,7 +458,8 @@ and `src/shared/`: a route is an `Agent`, whatever builds it, and only its infra
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
-`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions` and the `Route`,
+`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions`, `createDefaultRouter` with its
+`CreateDefaultRouterOptions`, `defaultRouteNames`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
@@ -658,7 +661,8 @@ answers, and the routes' names and descriptions. When two earlier requests are b
 neither is clearly ahead, it asks the user which through `RunOptions.ask`, the question recorded
 like any other, and asks the decider again with the chosen request alone, or, for an answer in the user's own
 words, with the requests it offered, so one the words name goes with the prompt; without `ask` it ends
-as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run.
+as `not_applicable`. `none` as the likeliest outcome ends the run completed, with no route run
+and `noRouteAnswer` as its response.
 Otherwise it runs the likeliest route with the run's options, its session, the one they name
 or the router's own, and no `onRecord`, since its own
 record holds the run, and returns the route's response with `route` and the whole run's

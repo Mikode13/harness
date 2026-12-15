@@ -135,12 +135,20 @@ export { HistoryExpiredError, UnknownRunError } from './recovery/domain/runTree.
 export { createWorkflow } from './factory/infrastructure/workflowFactory.ts';
 export { workflowAsAgent, type WorkflowAsAgentOptions } from './workflow/domain/workflowAsAgent.ts';
 export { createRouter, type CreateRouterOptions } from './factory/infrastructure/routerFactory.ts';
-export type {
-	Route,
-	RouteDecider,
-	RouteJudgement,
-	RouteQuestion,
-	RoutedExchange,
+export {
+	createDefaultRouter,
+	defaultRouteNames,
+	routeAccesses,
+	type CreateDefaultRouterOptions,
+	type RouteAccess,
+} from './factory/infrastructure/defaultRouterFactory.ts';
+export {
+	noRouteAnswer,
+	type Route,
+	type RouteDecider,
+	type RouteJudgement,
+	type RouteQuestion,
+	type RoutedExchange,
 } from './routing/domain/router.ts';
 export {
 	defineWorkflowStages,

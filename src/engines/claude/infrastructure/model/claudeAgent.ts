@@ -205,9 +205,13 @@ function describeCompletedTool(
 	return undefined;
 }
 
+/** The built-in tools a read-only agent is given: those that find and read files. */
+const readOnlyTools = ['Read', 'Glob', 'Grep'] as const;
+
 export class ClaudeAgent implements Agent {
 	private model: ClaudeModel;
 	private autoApprove: boolean;
+	private readOnly: boolean;
 	private reasoningEffort: ClaudeReasoningEffort;
 	// The SDK's own session, which its runs resume; not the consumer's `Session`.
 	private providerSessionId?: string;
@@ -221,11 +225,13 @@ export class ClaudeAgent implements Agent {
 	constructor({
 		model,
 		autoApprove = false,
+		readOnly = false,
 		reasoningEffort = 'high',
 		logger,
 	}: {
 		model: string;
 		autoApprove?: boolean;
+		readOnly?: boolean;
 		reasoningEffort?: string;
 		logger: ILogger;
 	}) {
@@ -242,6 +248,7 @@ export class ClaudeAgent implements Agent {
 
 		this.model = model;
 		this.autoApprove = autoApprove;
+		this.readOnly = readOnly;
 		this.reasoningEffort = reasoningEffort;
 		this.logger = logger;
 	}
@@ -267,6 +274,8 @@ export class ClaudeAgent implements Agent {
 					model: claudeModelIds[this.model],
 					cwd: process.cwd(),
 					resume: this.providerSessionId,
+					// Only the tools that read are offered, so no permission mode can let it write.
+					...(this.readOnly ? { tools: [...readOnlyTools] } : {}),
 					...(this.autoApprove
 						? {
 								permissionMode: 'bypassPermissions' as const,
