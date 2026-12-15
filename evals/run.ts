@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isLLMReasoningEffortOf } from '../src/index.ts';
 import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
@@ -9,6 +10,7 @@ import {
 	type Profile,
 	profiles,
 	rolesFromArguments,
+	rolesOf,
 	runFolder,
 	runPlan,
 	runReview,
@@ -97,10 +99,18 @@ const tasks = path === 'agent' ? chosenTasks.filter(task => task.kind === 'task'
 for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 	process.stdout.write(`Skipping ${task.name}: --path agent runs whole tasks only\n`);
 }
-// Each effort is checked by the provider's client when the agent is built, as a role's is.
-const efforts = values.efforts?.split(',') as RunSettings['efforts'];
-if (efforts !== undefined) {
+const givenEfforts = values.efforts?.split(',');
+let efforts: RunSettings['efforts'];
+if (givenEfforts !== undefined) {
 	if (path !== 'agent') fail('--efforts needs --path agent');
+	// Checked now: the agent is built again for each prompt, so a wrong one would fail only after
+	// the prompts before it were paid for.
+	const { provider } = rolesOf({ profile, ...(roles ? { roles } : {}) }).executor;
+	efforts = givenEfforts.map(effort =>
+		isLLMReasoningEffortOf(provider, effort)
+			? effort
+			: fail(`--efforts: "${effort}" is not a reasoning effort of ${provider}`),
+	);
 	for (const task of tasks) {
 		if (task.prompts.length !== efforts.length) {
 			fail(
