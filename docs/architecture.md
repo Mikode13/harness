@@ -287,8 +287,11 @@ the requests it routed with their answers; and `decide`, the policy it applies, 
 run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
 questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
 `RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
-every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, and
-hands them with the consumer's to `createRouter`.
+every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, from
+the consumer's execution settings, and hands them with the consumer's to the same `RouterAgent`.
+Its `configure` rebuilds the default routes whose settings change, carrying a model-API route's
+conversation over by its snapshot, and swaps them in through `RouterAgent.replaceRoutes`, which
+keeps the router's exchanges and takes the router's one-run lock while it builds.
 
 ### `src/recovery/`
 
@@ -459,7 +462,8 @@ why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
 `createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions`, `createDefaultRouter` with its
-`CreateDefaultRouterOptions`, `defaultRouteNames`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, the `Route`,
+`CreateDefaultRouterOptions`, `ExecutionSettings` and `RoutedConversation`, `defaultRouteNames`, `defaultRouteRoles`,
+`DefaultRouteRole` and `DefaultRouteRoles`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
@@ -680,7 +684,9 @@ request and its answer, cut to 2,000 characters and quoted as context, so a rout
 conversation, such as a workflow, has what the request builds on. The router keeps the request
 with the one that started its job, without the answer, not with the whole chain, so continuing
 one job neither grows the prompt nor hides the job. A decider's failure ends the run before any route runs; one a consumer's decider
-throws unclassified is an `UnrecoverableError`.
+throws unclassified is an `UnrecoverableError`. A route's classified failure ends the run as it
+is, and the router keeps the request, answered with the failure's message and cause, so the
+next request can continue it; a cancelled run is not kept. No other route runs in its place.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`
 rounds of planner → executor → reviewer; `createLLMOrchestrator`'s phased turn follows. The

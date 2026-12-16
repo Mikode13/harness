@@ -4,6 +4,7 @@ import type { RunEntry } from '../../src/agent/domain/runRecord.ts';
 import { createRouter } from '../../src/factory/infrastructure/routerFactory.ts';
 import {
 	noRouteAnswer,
+	RouterAgent,
 	type RouteDecider,
 	type RouteJudgement,
 	type RouteQuestion,
@@ -486,6 +487,113 @@ describe('createRouter', () => {
 		expect(failure).toBeInstanceOf(UnrecoverableError);
 		expect(failure).toMatchObject({ message: 'Route "fix" failed', cause: 'boom' });
 		await expect(failingRoute(recoverable).run('x', { signal })).rejects.toBe(recoverable);
+	});
+
+	it('keeps a request whose route stopped, with what stopped it, and not one the user cancelled', async () => {
+		const controller = new AbortController();
+		let failure: Error = new UnrecoverableError('Claude rejected the request', {
+			cause: 'invalid x-api-key',
+		});
+		const { decider, asked } = scripted(toFix, toFix, toExplain);
+		const { explain } = routes();
+		const router = createRouter({
+			routes: [
+				{ name: 'explain', description: 'Explains code. Reads only.', agent: explain.agent },
+				{
+					name: 'fix',
+					description: 'Changes the code and runs the checks.',
+					agent: {
+						run: () => {
+							// The user cancels the second run while its route works.
+							if (failure instanceof RecoverableError) controller.abort();
+							return Promise.reject(failure);
+						},
+					},
+				},
+			],
+			decider,
+			logger: logger(),
+		});
+
+		await expect(router.run('Fix the parser.', { signal })).rejects.toThrow(
+			'Claude rejected the request',
+		);
+		failure = new RecoverableError('busy', { cause: 'rate limited' });
+		await expect(router.run('Fix the lexer.', { signal: controller.signal })).rejects.toMatchObject(
+			{
+				name: 'AbortError',
+			},
+		);
+		await router.run('Why did it stop?', { signal });
+
+		expect(asked[2]?.earlier).toEqual([
+			{
+				request: 'Fix the parser.',
+				answer:
+					'The run stopped before it finished: Claude rejected the request. invalid x-api-key',
+				route: 'fix',
+			},
+		]);
+		expect(explain.prompts).toEqual(['Why did it stop?']);
+	});
+
+	it('replaces its routes between runs, and keeps the requests it routed', async () => {
+		const { decider, asked } = scripted(toExplain, { routes: { review: 1, none: 0 } });
+		const { list } = routes();
+		const review = routeAgent('Looks right.');
+		const router = new RouterAgent({ routes: list, decider });
+
+		await router.run('Why does it fail?', { signal });
+		await expect(router.replaceRoutes(() => Promise.resolve([]))).rejects.toThrow(
+			InvalidAgentConfigError,
+		);
+		await expect(
+			router.replaceRoutes(() => Promise.reject(new UnrecoverableError('no key', { cause: 'x' }))),
+		).rejects.toThrow('no key');
+		await router.replaceRoutes(current => {
+			expect(current.map(({ name }) => name)).toEqual(['explain', 'fix']);
+			return Promise.resolve([{ name: 'review', description: 'Reviews.', agent: review.agent }]);
+		});
+		const response = await router.run('Review it.', { signal });
+
+		expect(asked[1]?.routes.map(({ name }) => name)).toEqual(['review']);
+		expect(asked[1]?.earlier.map(({ request }) => request)).toEqual(['Why does it fail?']);
+		expect(response.response).toBe('Looks right.');
+	});
+
+	it('replaces no routes while a run works, and starts no run while it replaces them', async () => {
+		let release: () => void = () => undefined;
+		const held = new Promise<void>(resolve => {
+			release = resolve;
+		});
+		const { list } = routes();
+		const router = new RouterAgent({
+			routes: list,
+			decider: {
+				judge: async () => {
+					await held;
+					return toExplain;
+				},
+			},
+		});
+
+		const running = router.run('x', { signal });
+		await expect(router.replaceRoutes(() => Promise.resolve(list))).rejects.toMatchObject({
+			name: 'RunInProgressError',
+		});
+		release();
+		await running;
+
+		let built: (routes: typeof list) => void = () => undefined;
+		const routesBuilt = new Promise<typeof list>(resolve => {
+			built = resolve;
+		});
+		const building = router.replaceRoutes(() => routesBuilt);
+		await expect(router.run('y', { signal })).rejects.toMatchObject({
+			name: 'RunInProgressError',
+		});
+		built(list);
+		await building;
 	});
 
 	it('refuses a judgement of another shape as an UnrecoverableError', async () => {

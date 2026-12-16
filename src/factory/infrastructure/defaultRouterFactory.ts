@@ -1,6 +1,12 @@
-import type { Agent } from '#src/agent/domain/agent';
+import type { Agent, AgentResponse, RunOptions } from '#src/agent/domain/agent';
+import type {
+	ConversationAgent,
+	ConversationSnapshot,
+	SessionAgent,
+	SessionSnapshot,
+} from '#src/agent/domain/snapshot';
 import { InstructedAgent } from '#src/orchestration/domain/model/instructedAgent';
-import type { Route, RouteDecider } from '#src/routing/domain/router';
+import type { Route, RouteDecider, RouterAgent } from '#src/routing/domain/router';
 import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import { isOneOf } from '#src/shared/domain/isOneOf';
 import type { ILogger } from '#src/shared/domain/logger';
@@ -8,29 +14,56 @@ import { Logger } from '#src/shared/infrastructure/logger';
 import type { WorkspaceOptions } from '#src/tools/infrastructure/fileTools';
 import { createAgent, createOrchestrator, isAgentProvider } from './agentFactory.ts';
 import { createFileTools, createLLMAgent, createLLMOrchestrator } from './agentLLMFactory.ts';
-import { createRouter } from './routerFactory.ts';
-import { agentProviders, type AgentProvider } from './types.ts';
+import { buildRouter } from './routerFactory.ts';
+import { agentProviders, type AgentProvider, type RoleModel } from './types.ts';
 
 /** How the default routes reach their provider: its model API, or its Agent SDK. */
 export const routeAccesses = ['model-api', 'agent-sdk'] as const;
 export type RouteAccess = (typeof routeAccesses)[number];
 
-export interface CreateDefaultRouterOptions {
+/** The roles of the default routes: chat's agent, and the coding orchestrator's three. */
+export const defaultRouteRoles = ['chat', 'planner', 'executor', 'reviewer'] as const;
+export type DefaultRouteRole = (typeof defaultRouteRoles)[number];
+
+/** The provider, model and reasoning effort of each role of the default routes it names. */
+export type DefaultRouteRoles = Partial<Record<DefaultRouteRole, RoleModel>>;
+
+/**
+ * What the default routes run on: the settings a user permits, which change between runs of a
+ * conversation with `RoutedConversation.configure`. Plain JSON, so a client can keep them. They
+ * reach only the default routes: the consumer's own routes run as it built them, and the decider
+ * is set apart, in `CreateDefaultRouterOptions.decider`.
+ */
+export interface ExecutionSettings {
 	/**
 	 * `'model-api'` builds the routes with `createLLMAgent` and `createLLMOrchestrator`, which
 	 * need the providers' API keys and bill per token; `'agent-sdk'` with `createAgent` and
-	 * `createOrchestrator`, on Claude Code's and Codex's logins. Defaults to `'model-api'`.
+	 * `createOrchestrator`, on Claude Code's and Codex's logins. Defaults to `'model-api'`. A route
+	 * never moves to the other one on its own.
 	 */
 	access?: RouteAccess;
 	/**
-	 * Runs every default route on one provider. By default chat runs on Anthropic, and coding on
-	 * the orchestrator's default mix.
+	 * Runs every default route on one provider, and only on it: a role of `roles` on the other
+	 * one is refused. By default chat runs on Anthropic, and coding on the orchestrator's default
+	 * mix. It says nothing about the decider, which is sent every request whatever it says.
 	 */
 	provider?: AgentProvider;
 	/**
+	 * The provider, model and reasoning effort of each role it names: `chat`, and coding's
+	 * `planner`, `executor` and `reviewer`, with the models of `createLLMAgent` on the model API
+	 * and of `createAgent` on the Agent SDK. A role left out runs as `provider` chooses. A coding
+	 * role reaches nothing when coding is left out. A model or effort the role's provider does not
+	 * support is refused when the route is built.
+	 */
+	roles?: DefaultRouteRoles;
+}
+
+export interface CreateDefaultRouterOptions extends ExecutionSettings {
+	/**
 	 * Where the routes work, on the model APIs: chat reads every root, and coding writes the
 	 * `write` ones. Defaults to the current working directory, writable. The Agent SDKs work in
-	 * the current working directory, so `'agent-sdk'` takes no workspace.
+	 * the current working directory, so `'agent-sdk'` takes no workspace, nor does a router
+	 * given one move to it.
 	 */
 	workspace?: WorkspaceOptions;
 	/** `false` leaves the coding route out, so a request that needs a change runs no route. */
@@ -42,9 +75,34 @@ export interface CreateDefaultRouterOptions {
 	routes?: Route[];
 	/** Reaches only the coding route; chat changes nothing. Defaults to `false`. */
 	autoApprove?: boolean;
-	/** See `CreateRouterOptions.decider`. Defaults to Jev. */
+	/**
+	 * Where each request goes to be routed, apart from the settings of the routes: see
+	 * `CreateRouterOptions.decider`. Defaults to Jev, on TypeSafe, which is sent every request
+	 * whatever `provider` and `roles` say.
+	 */
 	decider?: RouteDecider;
 	logger?: ILogger;
+}
+
+/**
+ * The router `createDefaultRouter` returns: an `Agent` every turn of a conversation goes to,
+ * whose execution settings change between its runs.
+ */
+export interface RoutedConversation extends Agent {
+	/**
+	 * Replaces the execution settings whole, from the next run on: a field left out takes its
+	 * default. The conversation stays: the router's earlier requests, and, from the model API to
+	 * the model API, the conversation of a default route whose settings change, which goes on in
+	 * the route built on the new ones. A route whose settings do not change is kept as it is. On
+	 * the Agent SDKs, or from one access to the other, a route that changes starts afresh, and a
+	 * request that continues an earlier one still brings its answer. If the settings are refused
+	 * or a route cannot be built, the earlier settings stay.
+	 *
+	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings.
+	 * @throws {RunInProgressError} while a run works.
+	 * @throws {UnrecoverableError} when a route cannot be set up.
+	 */
+	configure(settings: ExecutionSettings): Promise<void>;
 }
 
 /** The default routes' names, which a consumer's route may not take, even with `coding: false`. */
@@ -65,25 +123,148 @@ const chatInstructions = [
  * Builds a router with the routes every conversation starts from: `chat`, which talks and can
  * read the project but changes nothing, and `coding`, the planner → executor → reviewer
  * orchestrator, which changes it. The consumer's own routes come after them. Every turn of a
- * conversation, the first included, goes to the router it returns; see `createRouter`.
+ * conversation, the first included, goes to the router it returns; see `createRouter`. Its
+ * execution settings change between runs with `configure`.
  *
  * @throws {InvalidAgentConfigError} for an unknown access or provider, a `workspace` with
- * `'agent-sdk'`, a route of the consumer's named `chat` or `coding`, whether or not that route is
- * left out, or one that `createRouter` rejects.
+ * `'agent-sdk'`, a role that does not exist, has no known provider, model and effort, or is on
+ * another provider than `provider`, a route of the consumer's named `chat` or `coding`, whether
+ * or not that route is left out, or one that `createRouter` rejects.
  * @throws {UnrecoverableError} when a route cannot be set up, for example because
  * `OPENAI_API_KEY` or the Codex CLI binary is missing.
  */
-export async function createDefaultRouter({
-	access = 'model-api',
-	provider,
-	workspace,
-	coding = true,
-	routes = [],
-	autoApprove = false,
-	decider,
-	logger = new Logger(),
-}: CreateDefaultRouterOptions = {}): Promise<Agent> {
-	// Reachable from untyped input, such as a client's configuration.
+export async function createDefaultRouter(
+	options: CreateDefaultRouterOptions = {},
+): Promise<RoutedConversation> {
+	const {
+		workspace,
+		coding = true,
+		routes = [],
+		autoApprove = false,
+		decider,
+		logger = new Logger(),
+	} = options;
+	const settings = checkSettings(options, workspace);
+	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
+	// when `coding: false` leaves that route out. Checked before any route is built.
+	const taken: string[] = Object.values(defaultRouteNames);
+	const reused = (Array.isArray(routes) ? (routes as unknown[]) : [])
+		.map(route => (route as { name?: unknown } | null)?.name)
+		.find((name): name is string => typeof name === 'string' && taken.includes(name));
+	if (reused !== undefined) {
+		throw new InvalidAgentConfigError(
+			`"${reused}" is the name of a default route; give the consumer's route another name`,
+		);
+	}
+
+	const fixed: FixedSettings = {
+		workspace: workspace ?? { roots: [{ path: process.cwd(), access: 'write' }] },
+		workspaceGiven: workspace !== undefined,
+		coding,
+		autoApprove,
+		logger,
+	};
+	const defaults = await defaultRoutes(settings, fixed, undefined);
+	const { agent, router } = buildRouter({
+		routes: [...routesOf(defaults), ...routes],
+		...(decider ? { decider } : {}),
+		logger,
+	});
+	return new DefaultRouter(agent, router, fixed, [...routes], defaults);
+}
+
+class DefaultRouter implements RoutedConversation {
+	private readonly agent: Agent;
+	private readonly router: RouterAgent;
+	private readonly fixed: FixedSettings;
+	private readonly consumerRoutes: Route[];
+	private defaults: DefaultRoutes;
+
+	constructor(
+		agent: Agent,
+		router: RouterAgent,
+		fixed: FixedSettings,
+		consumerRoutes: Route[],
+		defaults: DefaultRoutes,
+	) {
+		this.agent = agent;
+		this.router = router;
+		this.fixed = fixed;
+		this.consumerRoutes = consumerRoutes;
+		this.defaults = defaults;
+	}
+
+	run(prompt: string, options: RunOptions): Promise<AgentResponse> {
+		return this.agent.run(prompt, options);
+	}
+
+	async configure(settings: ExecutionSettings): Promise<void> {
+		// Reachable from untyped input, such as a client's stored preferences.
+		const given: unknown = settings;
+		if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+			throw new InvalidAgentConfigError(
+				'settings must be an object, such as { "provider": "openai" }',
+			);
+		}
+		const next = checkSettings(
+			settings,
+			this.fixed.workspaceGiven ? this.fixed.workspace : undefined,
+		);
+		let built: DefaultRoutes | undefined;
+		await this.router.replaceRoutes(async () => {
+			built = await defaultRoutes(next, this.fixed, this.defaults);
+			return [...routesOf(built), ...this.consumerRoutes];
+		});
+		if (built) this.defaults = built;
+	}
+}
+
+/** What stays the same for the life of the router. */
+interface FixedSettings {
+	workspace: WorkspaceOptions;
+	/** Whether the consumer gave the workspace, which the Agent SDKs cannot take. */
+	workspaceGiven: boolean;
+	coding: boolean;
+	autoApprove: boolean;
+	logger: ILogger;
+}
+
+/** The checked settings, each role given or absent. */
+interface CheckedSettings {
+	access: RouteAccess;
+	provider: AgentProvider | undefined;
+	roles: DefaultRouteRoles;
+}
+
+/** A default route as it was built, with what it was built from and how to carry it on. */
+interface BuiltRoute<Snapshot> {
+	route: Route;
+	/** The settings it was built from, to tell whether new ones change it. */
+	key: string;
+	/** Its conversation, on the model API, which a route built on other settings goes on from. */
+	snapshot?: () => Snapshot;
+}
+
+interface DefaultRoutes {
+	chat: BuiltRoute<ConversationSnapshot>;
+	coding?: BuiltRoute<SessionSnapshot>;
+}
+
+function routesOf({ chat, coding }: DefaultRoutes): Route[] {
+	return coding ? [chat.route, coding.route] : [chat.route];
+}
+
+/**
+ * The settings, checked whole before any route is built.
+ *
+ * @throws {InvalidAgentConfigError} for an unknown access or provider, a workspace with
+ * `'agent-sdk'`, or roles that are not an object of known roles, each with a known provider, a
+ * model and an effort, on `provider` when there is one.
+ */
+function checkSettings(
+	{ access = 'model-api', provider, roles = {} }: ExecutionSettings,
+	workspace: WorkspaceOptions | undefined,
+): CheckedSettings {
 	if (!isOneOf(routeAccesses, access)) {
 		throw new InvalidAgentConfigError(
 			`"${String(access)}" is not a route access; expected one of: ${routeAccesses.join(', ')}`,
@@ -99,101 +280,155 @@ export async function createDefaultRouter({
 			'The Agent SDKs work in the current working directory: leave `workspace` out with access "agent-sdk"',
 		);
 	}
-	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
-	// when `coding: false` leaves that route out. Checked before any route is built.
-	const taken: string[] = Object.values(defaultRouteNames);
-	const reused = (Array.isArray(routes) ? (routes as unknown[]) : [])
-		.map(route => (route as { name?: unknown } | null)?.name)
-		.find((name): name is string => typeof name === 'string' && taken.includes(name));
-	if (reused !== undefined) {
-		throw new InvalidAgentConfigError(
-			`"${reused}" is the name of a default route; give the consumer's route another name`,
-		);
+	const example =
+		'{ "chat": { "provider": "openai", "model": "gpt-6-luna", "reasoningEffort": "high" } }';
+	const given: unknown = roles;
+	if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+		throw new InvalidAgentConfigError(`roles must be an object of roles, such as ${example}`);
 	}
-
-	const defaults: Route[] =
-		access === 'model-api'
-			? await modelAPIRoutes({
-					provider,
-					workspace: workspace ?? { roots: [{ path: process.cwd(), access: 'write' }] },
-					coding,
-					autoApprove,
-					logger,
-				})
-			: agentSDKRoutes({ provider, coding, autoApprove, logger });
-
-	return createRouter({
-		routes: [...defaults, ...routes],
-		...(decider ? { decider } : {}),
-		logger,
-	});
+	const checked: DefaultRouteRoles = {};
+	for (const [role, value] of Object.entries(given)) {
+		if (!isOneOf(defaultRouteRoles, role)) {
+			throw new InvalidAgentConfigError(
+				`roles names a role that does not exist: ${role}; expected ${defaultRouteRoles.join(', ')}`,
+			);
+		}
+		// A role given as `undefined`, which untyped input can do, keeps its own.
+		if (value === undefined) continue;
+		const fields = (typeof value === 'object' && value !== null ? value : {}) as Record<
+			string,
+			unknown
+		>;
+		const { model, reasoningEffort } = fields;
+		const roleProvider = fields.provider;
+		if (
+			typeof roleProvider !== 'string' ||
+			!isAgentProvider(roleProvider) ||
+			typeof model !== 'string' ||
+			typeof reasoningEffort !== 'string'
+		) {
+			throw new InvalidAgentConfigError(
+				`roles.${role} needs a provider, anthropic or openai, a model and a reasoningEffort, such as ${example}`,
+			);
+		}
+		if (provider !== undefined && roleProvider !== provider) {
+			throw new InvalidAgentConfigError(
+				`roles.${role} runs on ${roleProvider}, but provider "${provider}" keeps every default route on it`,
+			);
+		}
+		checked[role] = { provider: roleProvider, model, reasoningEffort } as RoleModel;
+	}
+	return { access, provider, roles: checked };
 }
 
-interface RouteSettings {
-	provider: AgentProvider | undefined;
-	coding: boolean;
-	autoApprove: boolean;
-	logger: ILogger;
+/**
+ * The default routes on `settings`, keeping each of `current` whose settings do not change, and
+ * carrying on the conversation of one that does, from the model API to the model API.
+ */
+async function defaultRoutes(
+	settings: CheckedSettings,
+	fixed: FixedSettings,
+	current: DefaultRoutes | undefined,
+): Promise<DefaultRoutes> {
+	const { access, provider, roles } = settings;
+	const chatKey = JSON.stringify([access, provider ?? null, roles.chat ?? null]);
+	const codingKey = JSON.stringify([
+		access,
+		provider ?? null,
+		roles.planner ?? null,
+		roles.executor ?? null,
+		roles.reviewer ?? null,
+	]);
+	const chat =
+		current?.chat.key === chatKey
+			? current.chat
+			: await chatRoute(settings, fixed, chatKey, current?.chat.snapshot);
+	if (!fixed.coding) return { chat };
+	const coding =
+		current?.coding?.key === codingKey
+			? current.coding
+			: await codingRoute(settings, fixed, codingKey, current?.coding?.snapshot);
+	return { chat, coding };
 }
 
-async function modelAPIRoutes({
-	provider,
-	workspace,
-	coding,
-	autoApprove,
-	logger,
-}: RouteSettings & { workspace: WorkspaceOptions }): Promise<Route[]> {
-	const chatProvider = provider ?? 'anthropic';
+async function chatRoute(
+	{ access, provider, roles }: CheckedSettings,
+	{ workspace, logger }: FixedSettings,
+	key: string,
+	earlier: (() => ConversationSnapshot) | undefined,
+): Promise<BuiltRoute<ConversationSnapshot>> {
+	const role = roles.chat;
+	const chatProvider = role?.provider ?? provider ?? 'anthropic';
+	const model = role ? { model: role.model, reasoningEffort: role.reasoningEffort } : {};
+	if (access === 'agent-sdk') {
+		return {
+			key,
+			route: {
+				name: defaultRouteNames.chat,
+				description: chatDescription,
+				// An Agent SDK takes no system prompt, so the instructions head every prompt.
+				agent: new InstructedAgent({
+					inner: createAgent(chatProvider, { ...model, readOnly: true, logger }),
+					instructions: chatInstructions,
+				}),
+			},
+		};
+	}
 	// Every root only to read: the file tools of a workspace without a `write` root cannot write.
 	const reading: WorkspaceOptions = {
 		...workspace,
 		roots: workspace.roots.map(root => ({ ...root, access: 'read' as const })),
 	};
-	const routes: Route[] = [
-		{
-			name: defaultRouteNames.chat,
-			description: chatDescription,
-			agent: createLLMAgent(chatProvider, {
-				systemPrompt: chatInstructions,
-				tools: await createFileTools(chatProvider, reading, { logger }),
-				workspace: reading,
-				logger,
-			}),
-		},
-	];
-	if (coding) {
-		routes.push({
-			name: defaultRouteNames.coding,
-			description: codingDescription,
-			agent: await createLLMOrchestrator({
-				...(provider ? { provider } : {}),
-				workspace,
-				autoApprove,
-				logger,
-			}),
-		});
-	}
-	return routes;
+	const agent: ConversationAgent = createLLMAgent(chatProvider, {
+		...model,
+		systemPrompt: chatInstructions,
+		tools: await createFileTools(chatProvider, reading, { logger }),
+		workspace: reading,
+		logger,
+		...(earlier ? { restore: earlier() } : {}),
+	});
+	return {
+		key,
+		route: { name: defaultRouteNames.chat, description: chatDescription, agent },
+		snapshot: () => agent.snapshot(),
+	};
 }
 
-function agentSDKRoutes({ provider, coding, autoApprove, logger }: RouteSettings): Route[] {
-	const routes: Route[] = [
-		{
-			name: defaultRouteNames.chat,
-			description: chatDescription,
-			// An Agent SDK takes no system prompt, so the instructions head every prompt.
-			agent: new InstructedAgent({
-				inner: createAgent(provider ?? 'anthropic', { readOnly: true, logger }),
-				instructions: chatInstructions,
-			}),
+async function codingRoute(
+	{ access, provider, roles }: CheckedSettings,
+	{ workspace, autoApprove, logger }: FixedSettings,
+	key: string,
+	earlier: (() => SessionSnapshot) | undefined,
+): Promise<BuiltRoute<SessionSnapshot>> {
+	const { planner, executor, reviewer } = roles;
+	const coding = {
+		...(provider ? { provider } : {}),
+		roles: {
+			...(planner ? { planner } : {}),
+			...(executor ? { executor } : {}),
+			...(reviewer ? { reviewer } : {}),
 		},
-	];
-	if (coding) {
-		routes.push({
-			name: defaultRouteNames.coding,
-			description: codingDescription,
-			agent: createOrchestrator({ ...(provider ? { provider } : {}), autoApprove, logger }),
-		});
+		autoApprove,
+		logger,
+	};
+	if (access === 'agent-sdk') {
+		return {
+			key,
+			route: {
+				name: defaultRouteNames.coding,
+				description: codingDescription,
+				agent: createOrchestrator(coding),
+			},
+		};
 	}
-	return routes;
+	const agent: SessionAgent = await createLLMOrchestrator({
+		...coding,
+		workspace,
+		...(earlier ? { restore: earlier() } : {}),
+	});
+	return {
+		key,
+		route: { name: defaultRouteNames.coding, description: codingDescription, agent },
+		snapshot: () => agent.snapshot(),
+	};
 }
