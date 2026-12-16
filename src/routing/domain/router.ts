@@ -2,7 +2,11 @@ import type { Agent, AgentResponse, RouteChoice, RunOptions } from '#src/agent/d
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { readAnswers, type UserQuestion } from '#src/agent/domain/question';
-import { RecoverableError, UnrecoverableError } from '#src/shared/domain/errors';
+import {
+	InvalidAgentConfigError,
+	RecoverableError,
+	UnrecoverableError,
+} from '#src/shared/domain/errors';
 import { isAbortError } from '#src/shared/domain/isAbortError';
 import { classifyHostFailure, describeFailure } from '#src/shared/domain/providerFailure';
 
@@ -96,11 +100,11 @@ export const noRouteAnswer = 'None of the agents or workflows available here can
  * completes as `not_applicable` with `route` saying why: with `noRouteAnswer` as its `response`
  * when no route fits, and an empty one when the user must say which job.
  *
- * Its conversation is the requests it routed and what each run answered, so a request that
- * continues one of them can be told apart. It runs one request at a time.
+ * Its conversation is the requests it routed and what each run answered, or what stopped it,
+ * so a request that continues one of them can be told apart. It runs one request at a time.
  */
 export class RouterAgent implements Agent {
-	private readonly routes: Route[];
+	private routes: Route[];
 	private readonly decider: RouteDecider;
 	private readonly exchanges: RoutedExchange[] = [];
 	/** The request each kept continuation's job started with. */
@@ -109,13 +113,32 @@ export class RouterAgent implements Agent {
 	// The session its runs belong to when their options name none, whichever route runs them.
 	private readonly session = newSession();
 
+	/** @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects. */
 	constructor({ routes, decider }: { routes: Route[]; decider: RouteDecider }) {
-		this.routes = routes;
+		checkRoutes(routes);
+		this.routes = [...routes];
 		this.decider = decider;
 	}
 
 	run(prompt: string, options: RunOptions): Promise<AgentResponse> {
 		return this.oneRun.run(() => this.route(prompt, options));
+	}
+
+	/**
+	 * Replaces the routes with those `build` returns, between two runs: the conversation, the
+	 * requests it routed, stays. `build` receives the current routes, so it can keep those that
+	 * do not change. While it builds, no run starts; if it fails, or its routes are rejected, the
+	 * current ones stay.
+	 *
+	 * @throws {RunInProgressError} while a run works, and for a run started while it builds.
+	 * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects.
+	 */
+	async replaceRoutes(build: (current: readonly Route[]) => Promise<Route[]>): Promise<void> {
+		await this.oneRun.run(async () => {
+			const routes = await build(this.routes);
+			checkRoutes(routes);
+			this.routes = [...routes];
+		});
 	}
 
 	private async route(prompt: string, options: RunOptions): Promise<AgentResponse> {
@@ -143,27 +166,72 @@ export class RouterAgent implements Agent {
 				cause: 'A decider judges only the routes it is given.',
 			});
 		}
-		const response = await runRoute(route, decision.prompt, { ...options, session });
-		// A continuation is kept with the request its job started with, not with the whole chain, so
-		// a long run of continuations neither grows the prompt nor hides the job from the decider.
-		// Its earlier answer goes only to the route that runs it.
-		const job =
-			decision.continues && (this.jobs.get(decision.continues) ?? decision.continues.request);
-		const exchange: RoutedExchange = {
-			request: job ? withJob(decision.request, job) : decision.request,
-			answer: response.response,
-			route: route.name,
-		};
-		if (job) this.jobs.set(exchange, job);
-		this.exchanges.push(exchange);
-		// Only the latest are judged, so only they are kept.
-		this.exchanges.splice(0, this.exchanges.length - exchangesJudged);
+		let response: AgentResponse;
+		try {
+			response = await runRoute(route, decision.prompt, { ...options, session });
+		} catch (error) {
+			// A route that stopped, such as on a provider that is unavailable, stays in the
+			// conversation with what stopped it, so the request that resumes it, maybe on other
+			// settings, continues its job. A cancelled run is the user's, and is not kept.
+			if (error instanceof RecoverableError || error instanceof UnrecoverableError) {
+				this.keep(decision, route.name, stoppedAnswer(error));
+			}
+			throw error;
+		}
+		this.keep(decision, route.name, response.response);
 		return {
 			...response,
 			duration: secondsSince(started),
 			session: { ...session },
 			route: choice,
 		};
+	}
+
+	/**
+	 * Keeps a routed request with what its run answered. A continuation is kept with the request
+	 * its job started with, not with the whole chain, so a long run of continuations neither
+	 * grows the prompt nor hides the job from the decider. Its earlier answer goes only to the
+	 * route that runs it.
+	 */
+	private keep(decision: RouteDecision, route: string, answer: string): void {
+		const job =
+			decision.continues && (this.jobs.get(decision.continues) ?? decision.continues.request);
+		const exchange: RoutedExchange = {
+			request: job ? withJob(decision.request, job) : decision.request,
+			answer,
+			route,
+		};
+		if (job) this.jobs.set(exchange, job);
+		this.exchanges.push(exchange);
+		// Only the latest are judged, so only they are kept.
+		this.exchanges.splice(0, this.exchanges.length - exchangesJudged);
+	}
+}
+
+/** What a route that stopped answered, as its exchange keeps it. */
+function stoppedAnswer(error: RecoverableError | UnrecoverableError): string {
+	return `The run stopped before it finished: ${error.message}. ${error.cause}`;
+}
+
+/**
+ * Checks the routes a router chooses among: at least one, each with a unique, non-empty name
+ * other than `none` and a description.
+ *
+ * @throws {InvalidAgentConfigError} for routes that break one of those rules.
+ */
+function checkRoutes(routes: readonly Route[]): void {
+	if (routes.length === 0) throw new InvalidAgentConfigError('routes must not be empty');
+	const names = new Set<string>();
+	for (const { name, description } of routes) {
+		if (name.trim() === '') throw new InvalidAgentConfigError('route names must be non-empty');
+		if (name === noRoute) {
+			throw new InvalidAgentConfigError(`"${noRoute}" stands for no route, so no route takes it`);
+		}
+		if (names.has(name)) throw new InvalidAgentConfigError(`route "${name}" is listed twice`);
+		if (description.trim() === '') {
+			throw new InvalidAgentConfigError(`route "${name}" needs a description`);
+		}
+		names.add(name);
 	}
 }
 

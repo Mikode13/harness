@@ -176,19 +176,72 @@ export function orchestratorRolesFor(
 }
 
 /**
+ * `base` with each role `given` names in its place. The model and the effort are checked by the
+ * role's client, which refuses one its provider does not support.
+ *
+ * @throws {InvalidAgentConfigError} for a value that is not an object of roles, a role that does
+ * not exist, or one without a known provider, a model and an effort.
+ */
+export function withRoleModels(
+	base: Record<'planner' | 'executor' | 'reviewer', Role>,
+	given: unknown,
+): Record<'planner' | 'executor' | 'reviewer', Role> {
+	if (given === undefined) return base;
+	const example =
+		'{ "reviewer": { "provider": "anthropic", "model": "sonnet", "reasoningEffort": "high" } }';
+	// Untyped input, such as a configuration file, can hold anything here.
+	if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+		throw new InvalidAgentConfigError(`roles must be an object of roles, such as ${example}`);
+	}
+	const chosen = { ...base };
+	for (const [role, value] of Object.entries(given as Record<string, unknown>)) {
+		// `in` would accept names every object inherits, such as `constructor`.
+		if (!Object.hasOwn(base, role)) {
+			throw new InvalidAgentConfigError(
+				`roles names a role that does not exist: ${role}; expected planner, executor or reviewer`,
+			);
+		}
+		// A role given as `undefined`, which untyped input can do, keeps its own.
+		if (value === undefined) continue;
+		const { provider, model, reasoningEffort } = (
+			typeof value === 'object' && value !== null ? value : {}
+		) as Record<string, unknown>;
+		if (
+			typeof provider !== 'string' ||
+			!isAgentProvider(provider) ||
+			typeof model !== 'string' ||
+			typeof reasoningEffort !== 'string'
+		) {
+			throw new InvalidAgentConfigError(
+				`roles.${role} needs a provider, anthropic or openai, a model and a reasoningEffort, such as ${example}`,
+			);
+		}
+		chosen[role as 'planner' | 'executor' | 'reviewer'] = {
+			provider,
+			model: model as AgentModel,
+			reasoningEffort: reasoningEffort as ReasoningEffort,
+		};
+	}
+	return chosen;
+}
+
+/**
  * Builds the planner → executor → reviewer workflow, each role an agent from `createAgent`.
  *
- * @throws {InvalidAgentConfigError} for an unknown provider.
+ * @throws {InvalidAgentConfigError} for an unknown provider, a `roles` that names a role that
+ * does not exist or one without a known provider, a model and an effort, or a model or effort
+ * a role's provider does not support.
  * @throws {UnrecoverableError} when an OpenAI role cannot be set up, for example because the
  * Codex CLI binary is missing.
  */
 export function createOrchestrator({
 	provider,
+	roles: roleModels,
 	autoApprove,
 	systemPrompts = {},
 	logger = new Logger(),
 }: CreateOrchestratorOptions = {}): Agent {
-	const roles = orchestratorRolesFor(provider);
+	const roles = withRoleModels(orchestratorRolesFor(provider), roleModels);
 	const agentFor = ({ provider, model, reasoningEffort }: Role, instructions: string) =>
 		new InstructedAgent({
 			inner: createAgent(provider, { model, reasoningEffort, autoApprove, logger }),

@@ -140,9 +140,14 @@ export { createRouter, type CreateRouterOptions } from './factory/infrastructure
 export {
 	createDefaultRouter,
 	defaultRouteNames,
+	defaultRouteRoles,
 	routeAccesses,
 	type CreateDefaultRouterOptions,
+	type DefaultRouteRole,
+	type DefaultRouteRoles,
+	type ExecutionSettings,
 	type RouteAccess,
+	type RoutedConversation,
 } from './factory/infrastructure/defaultRouterFactory.ts';
 export {
 	noRouteAnswer,

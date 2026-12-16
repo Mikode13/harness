@@ -283,6 +283,32 @@ describe('createDefaultRouter', () => {
 		]);
 	});
 
+	it('builds the roles it is given on the Agent SDKs', async () => {
+		process.chdir(folder);
+		claudeSDKReplying('An answer.');
+		const startThread = codexReplying('done');
+		const { decider } = scripted({ routes: { chat: 0.9, coding: 0.08, none: 0.02 } });
+		const router = await createDefaultRouter({
+			access: 'agent-sdk',
+			roles: {
+				chat: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'low' },
+				executor: { provider: 'openai', model: 'gpt-5.6-terra', reasoningEffort: 'medium' },
+			},
+			decider,
+			logger: logger(),
+		});
+
+		await router.run('Why is the build slow?', { signal });
+
+		const { options } = vi.mocked(query).mock.calls[0]?.[0] ?? {};
+		expect(options?.model).toMatch(/sonnet/);
+		// The planner keeps the default mix's; the executor runs on the model it is given.
+		expect(startThread.mock.calls).toEqual([
+			[expect.objectContaining({ model: 'gpt-5.6-sol', modelReasoningEffort: 'high' })],
+			[expect.objectContaining({ model: 'gpt-5.6-terra', modelReasoningEffort: 'medium' })],
+		]);
+	});
+
 	it('rejects a workspace on the Agent SDKs, an unknown access or provider, and a taken name', async () => {
 		await expect(
 			createDefaultRouter({

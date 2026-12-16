@@ -211,7 +211,8 @@ releases, so render the ones you know and ignore the rest. Swapping the agent fo
 `createAgent('openai')`, or for `createOrchestrator()` and its planner → executor →
 reviewer workflow, changes nothing else in the snippet above.
 `createOrchestrator({ provider: 'anthropic' })` runs every role on one provider, for
-example when the other one is out of quota. On Anthropic, Claude Opus 5.5 plans and reviews
+example when the other one is out of quota, and `roles` sets the provider, model and effort of
+each role it names, as on `createLLMOrchestrator`. On Anthropic, Claude Opus 5.5 plans and reviews
 and Claude Haiku 5.5 executes at `xhigh`, as `gpt-5.6-sol` and `gpt-5.6-luna` do on OpenAI.
 `createLLMOrchestrator` without a provider has a mix of its own, which the Agent SDKs cannot run:
 `gpt-6.2-sol` plans at `high`, `gpt-6-luna` executes at `xhigh` and Claude Sonnet 5.5 reviews at
@@ -459,10 +460,38 @@ const router = await createDefaultRouter({
   coding on the orchestrator's default mix.
 - `coding: false` leaves coding out: chat and the consumer's routes still run, and a request
   for a change runs no route.
+- `roles` sets the provider, model and reasoning effort of `chat`, `planner`, `executor` and
+  `reviewer`, each it names, with the models of `createLLMAgent` on the model API and of
+  `createAgent` on the Agent SDK. With `provider`, a role on the other provider is refused, so
+  `provider` keeps every default route on one provider.
 - `autoApprove` reaches only coding.
 - The consumer's routes come after the default ones and may not take their names, even coding's
   with `coding: false`. A close call between routes goes to the one listed first, so the default
   routes win it.
+- `decider` is where each request goes to be routed, set apart from the routes' settings: Jev,
+  by default, is sent every request whatever `provider` and `roles` say.
+
+`access`, `provider` and `roles` are the execution settings: what a user permits the routes to
+run on, as plain JSON a client can keep. `configure` replaces them between two runs, whole, a
+field left out taking its default, and the conversation goes on:
+
+```ts
+await router.configure({ provider: 'openai' });
+```
+
+- The router keeps the requests it routed. A default route whose settings change is built anew;
+  on the model API, from the model API, it goes on from the conversation of the one it replaces,
+  in that one's session, whatever its provider. On the Agent SDKs, or from one access to the
+  other, it starts afresh, and a request that continues an earlier one still brings its answer.
+  A route whose settings do not change is kept as it is.
+- Settings it refuses, or a route it cannot build, leave the earlier settings in place.
+  `configure` while a run works, or a run while it builds, fails with `RunInProgressError`.
+- A route that fails, for example on a provider that is unavailable, ends the run with its
+  failure, and the router runs no other route and moves to no other provider or access in its
+  place. Its request stays in the conversation, answered with what stopped it, so a request
+  that resumes it, on these settings or others, continues its job. What the run had done stays
+  as it stays without a router: the files it changed, and the commits of
+  `UnrecoverableCommittedRunError`. A cancelled run is not kept.
 
 ### Validating factory options
 

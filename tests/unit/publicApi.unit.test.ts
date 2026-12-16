@@ -131,6 +131,7 @@ describe('public API', () => {
 			'createWorkspaceTools',
 			'createWorktree',
 			'defaultRouteNames',
+			'defaultRouteRoles',
 			'defineTool',
 			'defineWorkflowStages',
 			'historyStart',

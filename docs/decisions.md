@@ -3780,3 +3780,44 @@ tasks.
 - The explorers, the committer and the summary of what was undone keep five minutes.
 - A client that serves conversations with long pauses passes `'1h'` to the roles that carry the
   conversation between turns. Whether the CLI or the API does so by default is theirs to decide.
+
+## A routed conversation runs on the execution settings its consumer passes
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createDefaultRouter` takes the execution settings, `access`, `provider` and
+`roles`, as plain JSON, and returns a `RoutedConversation` whose `configure` replaces them
+between runs. `roles` sets the provider, model and effort of `chat`, `planner`, `executor` and
+`reviewer`; `provider` keeps every default route on one provider and refuses a role on the
+other. The decider stays a separate option: Jev, by default, is sent every request whatever the
+settings say. A default route whose settings change is built anew, carrying its model-API
+conversation over by its snapshot, and the router keeps its exchanges. A route that fails ends
+the run with its failure; the router keeps the request, answered with what stopped it, and runs
+no other route, provider or access in its place.
+
+**Context:** [#200](https://github.com/Mikode13/harness/issues/200), part of
+[#198](https://github.com/Mikode13/harness/issues/198): the router decides what work a request
+calls for, and the consumer, the API from a user's saved preferences
+([harness-api#32](https://github.com/Mikode13/harness-api/issues/32)), supplies what that work
+may run on. Automatic fallback to another provider is out of scope.
+
+**Alternatives considered:**
+
+- **A new router for each change of settings.** Not chosen: the router's exchanges live in its
+  memory, so the conversation would end with the settings. Restoring a router across processes
+  is [harness-api#31](https://github.com/Mikode13/harness-api/issues/31).
+- **Settings per run, in `RunOptions`.** Not chosen: `RunOptions` is every agent's, and a route
+  built on other settings needs building, which a run's options cannot do.
+- **Dropping a failed request from the conversation, as before.** Not chosen: a user who changes
+  provider after a failure and says "go on" would continue no job.
+- **A list of permitted providers apart from `provider`.** Not built: with two providers, one
+  provider or none says the same.
+
+**Consequences:**
+
+- `createOrchestrator` takes `roles`, as `createLLMOrchestrator` does.
+- The consumer's own routes run as it built them: the settings do not reach them.
+- On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
+  continuation still brings its earlier answer in the prompt.
+- A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
+  failure's message and cause.

@@ -1,9 +1,8 @@
 import type { Agent } from '#src/agent/domain/agent';
 import { RecordingAgent } from '#src/agent/domain/recordingAgent';
 import type { ILogger } from '#src/shared/domain/logger';
-import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import { Logger } from '#src/shared/infrastructure/logger';
-import { noRoute, RouterAgent, type Route, type RouteDecider } from '#src/routing/domain/router';
+import { RouterAgent, type Route, type RouteDecider } from '#src/routing/domain/router';
 import { JevRouteDecider } from '#src/routing/infrastructure/jevRouteDecider';
 
 export interface CreateRouterOptions {
@@ -28,23 +27,21 @@ export interface CreateRouterOptions {
  * it. `AgentResponse.route` says what it chose and how confident its decider was. See
  * `RouterAgent` for when it asks and when it runs no route.
  */
-export function createRouter({
+export function createRouter(options: CreateRouterOptions): Agent {
+	return buildRouter(options).agent;
+}
+
+/**
+ * The router `createRouter` returns, with the `RouterAgent` inside it, whose routes the default
+ * router replaces between runs.
+ *
+ * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects.
+ */
+export function buildRouter({
 	routes,
 	decider = new JevRouteDecider(),
 	logger = new Logger(),
-}: CreateRouterOptions): Agent {
-	if (routes.length === 0) throw new InvalidAgentConfigError('routes must not be empty');
-	const names = new Set<string>();
-	for (const { name, description } of routes) {
-		if (name.trim() === '') throw new InvalidAgentConfigError('route names must be non-empty');
-		if (name === noRoute) {
-			throw new InvalidAgentConfigError(`"${noRoute}" stands for no route, so no route takes it`);
-		}
-		if (names.has(name)) throw new InvalidAgentConfigError(`route "${name}" is listed twice`);
-		if (description.trim() === '') {
-			throw new InvalidAgentConfigError(`route "${name}" needs a description`);
-		}
-		names.add(name);
-	}
-	return new RecordingAgent({ inner: new RouterAgent({ routes: [...routes], decider }), logger });
+}: CreateRouterOptions): { agent: Agent; router: RouterAgent } {
+	const router = new RouterAgent({ routes, decider });
+	return { agent: new RecordingAgent({ inner: router, logger }), router };
 }
