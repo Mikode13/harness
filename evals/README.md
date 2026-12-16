@@ -44,6 +44,7 @@ pnpm run evals -- --runs 3                     # every task, 3 runs each, the de
 pnpm run evals -- --task complex --profile anthropic
 pnpm run evals -- --task bugfix --path agent --model anthropic:sonnet:high
 pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
+pnpm run evals -- --task session --profile anthropic --cache-lifetime 1h
 pnpm run evals:compare -- evals/results/<before> evals/results/<after>
 pnpm run evals:compare -- evals/results/<before> evals/results/<again> vs evals/results/<after>
 pnpm run evals:rescore -- evals/results/<one>  # the mutant score again, in kept workspaces
@@ -179,16 +180,18 @@ measure, such as quality when the judges failed, moves only with three values a 
 
 ## Which eval proves which change
 
-| Change                                   | How to measure it                                                                                                                                                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| What the workflow buys over one agent    | `bugfix` and `complex` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`. |
-| A role on a cheaper model                | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `complex`, since a plan can cover the checklist and still leave the executor more to do.                                                                 |
-| The cache across a person's pause (#185) | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.            |
-| The router (#17)                         | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.             |
+| Change                                   | How to measure it                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What the workflow buys over one agent    | `bugfix` and `complex` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`.                                                                                                          |
+| A role on a cheaper model                | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `complex`, since a plan can cover the checklist and still leave the executor more to do.                                                                                                                                                                          |
+| The cache across a person's pause (#185) | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.                                                                                                                     |
+| An hour-long cache (#185)                | Each measurement with and without `--cache-lifetime 1h`, or `--cache-lifetime reviewer=1h` for one role, on Anthropic: `session` as it is, where pauses pass five minutes, and `session --pause-minutes 0`, where they do not, so what the longer write costs a quick session shows too; then `complex`, where the reviewer waits for the executor. |
+| The router (#17)                         | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.                                                                                                                      |
 
-The provider reports cache writes of every lifetime in one count, and so does the harness's
-`Tokens`: until it tells them apart, `session` shows what the writes cost, not which lifetime
-paid. Still to add: one held-out task from a real MiKode issue, started from the commit before
+The harness's `Tokens` counts cache writes of every lifetime in one field. The evals price a
+role's writes by the lifetime it was given: a role kept for an hour has its steps under
+`model@1h`, priced at the hour-long write, twice the input price. Every mark of a call has the
+role's lifetime, so its writes are all of one. Still to add: one held-out task from a real MiKode issue, started from the commit before
 its fix, as #180 planned, to check that what improves on these small repositories improves real
 work.
 

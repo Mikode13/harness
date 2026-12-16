@@ -13,10 +13,12 @@ import {
 	type Agent,
 	type AgentResponse,
 	type Asker,
+	type CacheLifetime,
 	type ConversationSnapshot,
 	createFileTools,
 	createLLMAgent,
 	createLLMOrchestrator,
+	type RoleCacheLifetimes,
 	type RoleModel,
 	type RoleModels,
 	type RunEntry,
@@ -45,6 +47,7 @@ import {
 	type RubricVerdict,
 } from './judge.ts';
 import { type AgentModels, metricsOf, type RunMetrics } from './metrics.ts';
+import { hourLongKey } from './prices.ts';
 import { type CheckName, checkNames, type Task, taskFile } from './tasks.ts';
 import {
 	applyOverlay,
@@ -84,6 +87,12 @@ export interface RunSettings {
 	judges: readonly JudgeName[];
 	/** Replaces the task's pause between prompts, to try a task quickly. */
 	pauseMinutes?: number;
+	/**
+	 * How long Anthropic keeps the cache of each role it names, as `createLLMOrchestrator`
+	 * takes it; on the `agent` path, the executor's is the agent's. Each role it keeps for an hour
+	 * is priced at the hour-long write.
+	 */
+	cacheLifetimes?: RoleCacheLifetimes;
 }
 
 // The explorers the roles send, on their provider's cheap model, as `createLLMOrchestrator` builds them.
@@ -137,6 +146,60 @@ export function rolesFromArguments(
 	return Object.keys(chosen).length === 0 ? undefined : chosen;
 }
 
+/**
+ * The cache lifetimes a command line asks for: each of `given`, as `lifetime` for every role on
+ * Anthropic, or `role=lifetime` for that role, after the ones before it. Five minutes is the
+ * default, so only the roles kept for an hour are kept: a measurement given `5m` is one given
+ * nothing, and joins it.
+ *
+ * @throws {Error} naming what is malformed, or a role named that runs on OpenAI.
+ */
+export function cacheLifetimesFromArguments(
+	given: readonly string[],
+	settings: Pick<RunSettings, 'profile' | 'roles' | 'path'>,
+): RoleCacheLifetimes | undefined {
+	const roles = rolesOf(settings);
+	// One agent on the executor's model carries out the `agent` path: the other roles never run.
+	const running = settings.path === 'agent' ? (['executor'] as const) : roleNames;
+	const lifetimeOf = (text: string): CacheLifetime => {
+		if (text !== '5m' && text !== '1h')
+			throw new Error(`"${text}" is not a cache lifetime, 5m or 1h`);
+		return text;
+	};
+	const chosen: RoleCacheLifetimes = {};
+	// Whether an hour was asked for at all: one that ends up on no running role changes nothing.
+	const hourAsked = given.some(each => each.split('=').at(-1) === '1h');
+	for (const each of given) {
+		const [first, second, ...rest] = each.split('=');
+		if (first === undefined || rest.length > 0)
+			throw new Error(`"${each}" is not lifetime or role=lifetime`);
+		if (second === undefined) {
+			const lifetime = lifetimeOf(first);
+			for (const role of roleNames)
+				if (roles[role].provider === 'anthropic') chosen[role] = lifetime;
+			continue;
+		}
+		const role = roleNames.find(known => known === first);
+		if (role === undefined)
+			throw new Error(`"${each}" names no role: planner, executor or reviewer`);
+		if (roles[role].provider !== 'anthropic') {
+			throw new Error(`"${each}": the ${role} runs on OpenAI, whose cache lifetime is its own`);
+		}
+		chosen[role] = lifetimeOf(second);
+	}
+	// In the roles' own order, so the same lifetimes given in another order are the same setting.
+	const hourLong = running.filter(role => chosen[role] === '1h');
+	if (hourLong.length === 0) {
+		if (hourAsked) {
+			throw new Error(
+				`--cache-lifetime keeps nothing for an hour: no role it names runs on Anthropic${settings.path === 'agent' ? ' on --path agent, whose agent is the executor' : ''}`,
+			);
+		}
+		return undefined;
+	}
+	return Object.fromEntries(hourLong.map(role => [role, '1h' as const]));
+}
+
 /** Each role's provider, model and effort: the profile's, with the run's `roles` over them. */
 export function rolesOf(
 	settings: Pick<RunSettings, 'profile' | 'roles'>,
@@ -148,13 +211,15 @@ export function rolesOf(
 }
 
 /** What `createLLMOrchestrator` is given to build the run's roles. */
-function roleOptions(settings: Pick<RunSettings, 'profile' | 'roles'>): {
+function roleOptions(settings: Pick<RunSettings, 'profile' | 'roles' | 'cacheLifetimes'>): {
 	provider?: Exclude<Profile, 'default'>;
 	roles?: RoleModels;
+	cacheLifetime?: RoleCacheLifetimes;
 } {
 	return {
 		...(settings.profile === 'default' ? {} : { provider: settings.profile }),
 		...(settings.roles ? { roles: settings.roles } : {}),
+		...(settings.cacheLifetimes ? { cacheLifetime: settings.cacheLifetimes } : {}),
 	};
 }
 
@@ -162,15 +227,23 @@ function roleOptions(settings: Pick<RunSettings, 'profile' | 'roles'>): {
  * The model of each agent a run may call, to price its steps: each role and the explorers it
  * sends, and `agent`, the one agent of the `agent` path or the reviewer run alone.
  */
-export function modelsOf(settings: Pick<RunSettings, 'profile' | 'roles'>): AgentModels {
+export function modelsOf(
+	settings: Pick<RunSettings, 'profile' | 'roles' | 'cacheLifetimes'>,
+): AgentModels {
 	const roles = rolesOf(settings);
 	const models: AgentModels = {};
-	for (const [role, { provider, model }] of Object.entries(roles)) {
-		models[role] = model;
+	for (const role of roleNames) {
+		const { provider, model } = roles[role];
+		models[role] = pricedModel(model, settings.cacheLifetimes?.[role]);
 		models[`${role}/explorer`] = explorerModels[provider];
 	}
-	models.agent = roles.executor.model;
+	models.agent = pricedModel(roles.executor.model, settings.cacheLifetimes?.executor);
 	return models;
+}
+
+/** The model a role's steps are priced at: apart when its cache is kept for an hour. */
+function pricedModel(model: string, lifetime: CacheLifetime | undefined): string {
+	return lifetime === '1h' ? hourLongKey(model) : model;
 }
 
 /**
@@ -466,6 +539,9 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 		createLLMAgent(provider, {
 			model,
 			reasoningEffort,
+			...(settings.cacheLifetimes?.executor
+				? { cacheLifetime: settings.cacheLifetimes.executor }
+				: {}),
 			systemPrompt: directAgentInstructions,
 			workspace: workspaceOptions,
 			tools,
@@ -738,7 +814,10 @@ export async function runReview(task: Task, settings: RunSettings): Promise<Revi
 	if (review === undefined) throw new Error(`${task.name} is not a review task`);
 	const { provider, model } = rolesOf(settings).reviewer;
 	// Run alone, the reviewer's events name no role: its own steps, and its explorers'.
-	const models: AgentModels = { agent: model, 'agent/explorer': explorerModels[provider] };
+	const models: AgentModels = {
+		agent: pricedModel(model, settings.cacheLifetimes?.reviewer),
+		'agent/explorer': explorerModels[provider],
+	};
 	const request = taskFile(task, task.prompts[0] ?? '');
 	const cases: ReviewCaseResult[] = [];
 	for (const [name, known] of Object.entries(review.cases)) {

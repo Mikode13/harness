@@ -14,8 +14,13 @@ import {
 import { itemsOf, planCoverage, rubricScore } from '../lib/judge.ts';
 import { metricsOf } from '../lib/metrics.ts';
 import { loadRouterCases, problemsOf, type RouterCases } from '../lib/router.ts';
-import { costOf, costOfKey, priceKey } from '../lib/prices.ts';
-import { rolesFromArguments, type TaskResult } from '../lib/runners.ts';
+import { costOf, costOfKey, hourLongKey, priceKey } from '../lib/prices.ts';
+import {
+	cacheLifetimesFromArguments,
+	modelsOf,
+	rolesFromArguments,
+	type TaskResult,
+} from '../lib/runners.ts';
 import { loadTask } from '../lib/tasks.ts';
 import {
 	forbiddenMatches,
@@ -184,6 +189,21 @@ describe('costOf', () => {
 		};
 		expect(costOf('haiku', long)).toBeCloseTo((150_000 * 0.5) / 1e6);
 		expect(costOf('haiku', tokens)).toBeCloseTo((100 * 0.1 + 900 * 0.01 + 10 * 0.5) / 1e6);
+	});
+
+	it("prices an hour-long cache write at twice the input, Haiku's long prompts too", () => {
+		const writes = {
+			inputTokens: 0,
+			readCacheTokens: 0,
+			writtenCacheTokens: 1000,
+			outputTokens: 0,
+		};
+		expect(costOf(hourLongKey('sonnet'), writes)).toBeCloseTo((1000 * 4) / 1e6);
+		expect(costOf('sonnet', writes)).toBeCloseTo((1000 * 2.5) / 1e6);
+		const long = { ...writes, writtenCacheTokens: 150_000 };
+		const key = priceKey(hourLongKey('haiku'), long);
+		expect(key).toBe('haiku@1h@long');
+		expect(costOfKey(key, long)).toBeCloseTo((150_000 * 1) / 1e6);
 	});
 });
 
@@ -432,6 +452,63 @@ describe('rolesFromArguments', () => {
 	});
 });
 
+describe('cacheLifetimesFromArguments', () => {
+	it("keeps every role on Anthropic for the lifetime given alone, then each role's on its own", () => {
+		// The default mix: OpenAI plans and executes, Anthropic reviews.
+		expect(cacheLifetimesFromArguments(['1h'], { profile: 'default', path: 'workflow' })).toEqual({
+			reviewer: '1h',
+		});
+		expect(
+			cacheLifetimesFromArguments(['1h', 'planner=5m'], { profile: 'anthropic', path: 'workflow' }),
+		).toEqual({
+			executor: '1h',
+			reviewer: '1h',
+		});
+		// Five minutes is the default: given or not, the measurement is the same.
+		expect(
+			cacheLifetimesFromArguments(['5m'], { profile: 'anthropic', path: 'workflow' }),
+		).toBeUndefined();
+		expect(
+			cacheLifetimesFromArguments([], { profile: 'anthropic', path: 'workflow' }),
+		).toBeUndefined();
+	});
+
+	it.each([
+		['a lifetime Claude does not have', ['15m']],
+		['a role that does not exist', ['critic=1h']],
+		['a role on OpenAI', ['planner=1h']],
+		['two equals signs', ['reviewer=1h=5m']],
+	])('refuses %s', (_, given) => {
+		expect(() =>
+			cacheLifetimesFromArguments(given, { profile: 'default', path: 'workflow' }),
+		).toThrow();
+	});
+
+	it('records the same lifetimes the same way, whatever their order, and only for roles that run', () => {
+		const workflow = { profile: 'anthropic', path: 'workflow' } as const;
+		expect(
+			JSON.stringify(cacheLifetimesFromArguments(['reviewer=1h', 'executor=1h'], workflow)),
+		).toBe(JSON.stringify(cacheLifetimesFromArguments(['executor=1h', 'reviewer=1h'], workflow)));
+		expect(cacheLifetimesFromArguments(['1h'], { profile: 'anthropic', path: 'agent' })).toEqual({
+			executor: '1h',
+		});
+		// On the default mix the agent of --path agent runs on OpenAI: an hour would change nothing.
+		expect(() =>
+			cacheLifetimesFromArguments(['1h'], { profile: 'default', path: 'agent' }),
+		).toThrow(/--path agent/u);
+		// Nor on OpenAI alone, whatever the path.
+		expect(() =>
+			cacheLifetimesFromArguments(['1h'], { profile: 'openai', path: 'workflow' }),
+		).toThrow(/keeps nothing for an hour/u);
+	});
+
+	it('prices the steps of each role kept for an hour apart, its explorers as before', () => {
+		const before = modelsOf({ profile: 'anthropic' });
+		const models = modelsOf({ profile: 'anthropic', cacheLifetimes: { reviewer: '1h' } });
+		expect(models).toEqual({ ...before, reviewer: hourLongKey(before.reviewer ?? '') });
+	});
+});
+
 describe('acceptanceOf', () => {
 	const summary = (passed: boolean, cost: number): RunSummary => ({
 		cost,
@@ -656,12 +733,14 @@ describe('sideOf', () => {
 				measurement('night', { bugfix: [run(1)] }),
 				measurement('other', {}, { commit: 'b' }),
 				measurement('anthropic', {}, { profile: 'anthropic' }),
+				measurement('hour', {}, { cacheLifetimes: { reviewer: '1h' } }),
 				measurement('dirty', {}, { dirty: true }),
 			],
 			(first, second) => first === second,
 		);
 
-		expect(side.problems).toHaveLength(3);
+		expect(side.problems).toHaveLength(4);
+		expect(side.problems.join('\n')).toMatch(/hour ran other roles, cache lifetimes/u);
 		expect(side.problems.join('\n')).toMatch(/other ran another harness/u);
 		expect(side.problems.join('\n')).toMatch(/anthropic ran other roles/u);
 		expect(side.problems.join('\n')).toMatch(/dirty ran with uncommitted changes/u);

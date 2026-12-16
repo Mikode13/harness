@@ -62,6 +62,27 @@ export const prices: Record<string, Price> = {
 	'gpt-5.6-luna': { input: 0.2, cachedInput: 0.02, write: 0.25, output: 1.2 },
 };
 
+// Anthropic's hour-long cache write costs twice the input price, where the five-minute one, each
+// model's `write`, costs 1.25 times: https://platform.claude.com/docs/en/about-claude/pricing.
+// Reads cost the same. Each Claude model has its hour-long prices under `model@1h`, so the steps
+// of an agent that keeps its cache for an hour are priced, and compared, apart.
+const hourLongSuffix = '@1h';
+const claudeModels = ['opus', 'sonnet', 'haiku', 'fable'] as const;
+for (const model of claudeModels) {
+	const price = prices[model];
+	if (price === undefined) continue;
+	prices[hourLongKey(model)] = {
+		...price,
+		write: price.input * 2,
+		...(price.long ? { long: { ...price.long, write: price.long.input * 2 } } : {}),
+	};
+}
+
+/** The key the steps of `model` are priced under when its cache is kept for an hour. */
+export function hourLongKey(model: string): string {
+	return `${model}${hourLongSuffix}`;
+}
+
 const longSuffix = '@long';
 
 /**
