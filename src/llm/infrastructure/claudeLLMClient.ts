@@ -54,6 +54,14 @@ export const claudeLLMReasoningEfforts = [
 ] as const satisfies readonly NonNullable<OutputConfig['effort']>[];
 export type ClaudeLLMReasoningEffort = (typeof claudeLLMReasoningEfforts)[number];
 
+/**
+ * How long Anthropic keeps what a call wrote to its cache after the last call that read it:
+ * five minutes, the default, or an hour. A write costs 1.25 times the input price for five
+ * minutes, and twice for an hour; a read costs the same either way.
+ */
+export const cacheLifetimes = ['5m', '1h'] as const;
+export type CacheLifetime = (typeof cacheLifetimes)[number];
+
 // Adaptive thinking spends from this budget too, so a hard step at a high effort can need most
 // of it. The request is streamed so it is not bound by the SDK's ten-minute timeout, which made
 // it refuse more than about 21,000 without a stream. Every model the aliases name writes up to
@@ -379,20 +387,26 @@ export class ClaudeLLMClient implements LLMClient {
 	private readonly client: Anthropic;
 	private readonly model: (typeof claudeModelIds)[ClaudeLLMModel];
 	private readonly reasoningEffort: ClaudeLLMReasoningEffort;
+	// Every cache mark of a call, so the hour-long one is never after a five-minute one, which
+	// the API refuses.
+	private readonly cacheMark: { type: 'ephemeral'; ttl?: '1h' };
 	readonly systemPrompt: string;
 	readonly providerDataSource = claudeSource;
 	private readonly logger: ILogger;
 
-	// `model` and `reasoningEffort` are untyped on purpose: this adapter is the one that knows
-	// what Claude supports.
+	// `model`, `reasoningEffort` and `cacheLifetime` are untyped on purpose: this adapter is the
+	// one that knows what Claude supports.
 	constructor({
 		model,
 		reasoningEffort,
+		cacheLifetime = '5m',
 		systemPrompt,
 		logger,
 	}: {
 		model: string;
 		reasoningEffort?: string;
+		/** See `CacheLifetime`. Defaults to `'5m'`. */
+		cacheLifetime?: string;
 		systemPrompt: string;
 		logger: ILogger;
 	}) {
@@ -405,6 +419,11 @@ export class ClaudeLLMClient implements LLMClient {
 		if (!isOneOf(claudeLLMReasoningEfforts, effort)) {
 			throw new InvalidAgentConfigError(
 				`"${effort}" is not a Claude API reasoning effort; expected one of: ${claudeLLMReasoningEfforts.join(', ')}`,
+			);
+		}
+		if (!isOneOf(cacheLifetimes, cacheLifetime)) {
+			throw new InvalidAgentConfigError(
+				`"${cacheLifetime}" is not a Claude cache lifetime; expected one of: ${cacheLifetimes.join(', ')}`,
 			);
 		}
 		try {
@@ -421,6 +440,9 @@ export class ClaudeLLMClient implements LLMClient {
 
 		this.model = claudeModelIds[model];
 		this.reasoningEffort = effort;
+		// Five minutes is the API's own default: a request without `ttl` stays as it always was.
+		this.cacheMark =
+			cacheLifetime === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
 		this.systemPrompt = systemPrompt;
 		this.logger = logger;
 	}
@@ -472,7 +494,7 @@ export class ClaudeLLMClient implements LLMClient {
 					system:
 						!compacted || this.systemPrompt === ''
 							? this.systemPrompt
-							: [{ type: 'text', text: this.systemPrompt, cache_control: { type: 'ephemeral' } }],
+							: [{ type: 'text', text: this.systemPrompt, cache_control: this.cacheMark }],
 					messages: messages.flatMap(toClaudeInput),
 					// Left out when empty, so a request without tools stays as it always was.
 					...(tools.length > 0 && { tools: tools.map(toClaudeTool) }),
@@ -480,7 +502,7 @@ export class ClaudeLLMClient implements LLMClient {
 					output_config: { effort: this.reasoningEffort },
 					// Anthropic caches only on request. This marks the last block, so the next call
 					// reads everything before it from the cache instead of paying for it again.
-					cache_control: { type: 'ephemeral' },
+					cache_control: this.cacheMark,
 					...(compacted && { betas: [compactionBeta] }),
 					// Anthropic compacts inside the call that passes it, and answers with the compaction first.
 					...(trigger !== undefined && {

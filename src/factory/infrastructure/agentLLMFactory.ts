@@ -18,6 +18,7 @@ import { type RestoredConversation, snapshotInRun } from '#src/engines/domain/mo
 import { JevContextTriage } from '#src/llm/infrastructure/jevContextTriage';
 import type { LLMClient } from '#src/llm/domain/llm';
 import {
+	type CacheLifetime,
 	ClaudeLLMClient,
 	type ClaudeLLMModel,
 	claudeLLMModels,
@@ -134,6 +135,13 @@ export interface CreateLLMAgentOptions {
 	model?: AgentModel;
 	/** Defaults to `'high'`. The provider's client rejects an effort it does not support. */
 	reasoningEffort?: ReasoningEffort;
+	/**
+	 * How long Anthropic keeps the agent's cached prompt after the last call that read it: `'5m'`,
+	 * the default, or `'1h'`, for an agent whose next call may come more than five minutes later,
+	 * such as one that waits for its user. An hour-long write costs twice the input price, and a
+	 * five-minute one 1.25 times. Only on Anthropic: an agent on OpenAI given one is refused.
+	 */
+	cacheLifetime?: CacheLifetime;
 	/** Sent as the model's instructions on every call. */
 	systemPrompt: string;
 	/**
@@ -222,6 +230,11 @@ export type RoleTokens = Partial<Record<OrchestratorRole, number>>;
  * names; a role left out keeps the one its `provider` chooses.
  */
 export type RoleModels = Partial<Record<OrchestratorRole, RoleModel>>;
+
+export type { CacheLifetime };
+
+/** The cache lifetime of each role of `createLLMOrchestrator` that it names, on Anthropic. */
+export type RoleCacheLifetimes = Partial<Record<OrchestratorRole, CacheLifetime>>;
 
 /** The consumer's agents, from `agentAsTool`, that each role of `createLLMOrchestrator` may call. */
 export type RoleAgents = Partial<Record<OrchestratorRole, DelegationTool[]>>;
@@ -328,6 +341,31 @@ function withRoleModels(
 	return chosen;
 }
 
+/**
+ * Each role's cache lifetime, `undefined` for one left out. The lifetime itself is checked by
+ * the role's client, and a role on OpenAI given one is refused when it is built.
+ *
+ * @throws {InvalidAgentConfigError} for a value that is not an object of roles, or a role that
+ * does not exist.
+ */
+function roleCacheLifetimes(given: unknown): Record<OrchestratorRole, CacheLifetime | undefined> {
+	const none = { planner: undefined, executor: undefined, reviewer: undefined };
+	if (given === undefined) return none;
+	// Untyped input, such as a configuration file, can hold anything here.
+	if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+		throw new InvalidAgentConfigError(
+			'cacheLifetime must be an object of lifetimes per role, such as { "reviewer": "1h" }',
+		);
+	}
+	const unknown = Object.keys(given).filter(role => !Object.hasOwn(none, role));
+	if (unknown.length > 0) {
+		throw new InvalidAgentConfigError(
+			`cacheLifetime names roles that do not exist: ${unknown.join(', ')}; expected planner, executor or reviewer`,
+		);
+	}
+	return { ...none, ...(given as Partial<Record<OrchestratorRole, CacheLifetime>>) };
+}
+
 export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions {
 	/**
 	 * The folders the agents work on. The executor changes files only in a `write` root, every
@@ -345,6 +383,13 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 	 * the role is built.
 	 */
 	roles?: RoleModels;
+	/**
+	 * How long Anthropic keeps the cached prompt of each role it names, as
+	 * `CreateLLMAgentOptions.cacheLifetime`: `{ reviewer: '1h' }` keeps the reviewer's for an hour,
+	 * across the time it waits for the executor. A role left out, the explorers and the committer
+	 * keep five minutes. A role on OpenAI given one is refused.
+	 */
+	cacheLifetime?: RoleCacheLifetimes;
 	/**
 	 * How many calls to the model one run of each role may make: one number for every role, or a
 	 * number per role. Defaults to 80 for the executor and 65 for the planner and the reviewer,
@@ -511,11 +556,13 @@ function llmClientFor(
 	{
 		model,
 		reasoningEffort,
+		cacheLifetime,
 		systemPrompt,
 		logger,
 	}: {
 		model: AgentModel;
 		reasoningEffort?: ReasoningEffort;
+		cacheLifetime?: CacheLifetime | undefined;
 		systemPrompt: string;
 		logger: ILogger;
 	},
@@ -525,10 +572,17 @@ function llmClientFor(
 			return new ClaudeLLMClient({
 				model,
 				reasoningEffort,
+				...(cacheLifetime === undefined ? {} : { cacheLifetime }),
 				systemPrompt,
 				logger,
 			});
 		case 'openai':
+			// What OpenAI offers for a longer retention is not settled; see #185.
+			if (cacheLifetime !== undefined) {
+				throw new InvalidAgentConfigError(
+					'cacheLifetime is only for Anthropic: OpenAI keeps its cache as it chooses',
+				);
+			}
 			return new OpenAILLMClient({
 				model,
 				reasoningEffort,
@@ -636,6 +690,7 @@ function buildLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		cacheLifetime,
 		systemPrompt,
 		tools,
 		history,
@@ -651,6 +706,7 @@ function buildLLMAgent(
 	}: {
 		model?: AgentModel;
 		reasoningEffort?: ReasoningEffort;
+		cacheLifetime?: CacheLifetime | undefined;
 		systemPrompt: string;
 		tools: AgentTool[];
 		history?: HistoryReader;
@@ -672,6 +728,7 @@ function buildLLMAgent(
 	const llmClient = llmClientFor(provider, {
 		model: chosen,
 		reasoningEffort,
+		cacheLifetime,
 		systemPrompt,
 		logger,
 	});
@@ -743,6 +800,7 @@ export function createLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		cacheLifetime,
 		systemPrompt,
 		tools = [],
 		workspace,
@@ -768,6 +826,7 @@ export function createLLMAgent(
 	const agent = buildLLMAgent(provider, {
 		model,
 		reasoningEffort,
+		cacheLifetime,
 		systemPrompt: workspace
 			? withGuidance(systemPrompt, workspaceGuidance(workspace.roots))
 			: systemPrompt,
@@ -1102,6 +1161,7 @@ export async function createLLMOrchestrator({
 	limits,
 	restore,
 	roles: roleModels,
+	cacheLifetime,
 }: CreateLLMOrchestratorOptions = {}): Promise<SessionAgent> {
 	// First, so a snapshot that cannot be restored fails before anything is opened or built.
 	const restored = restore === undefined ? undefined : readSessionSnapshot(restore);
@@ -1111,6 +1171,7 @@ export async function createLLMOrchestrator({
 		throw new InvalidAgentConfigError('autoCommit is not supported on Windows yet');
 	}
 	const roles = withRoleModels(llmOrchestratorRolesFor(provider), roleModels);
+	const lifetimes = roleCacheLifetimes(cacheLifetime);
 	const agentsOf = roleAgents(agents);
 	const steps = perRole('maxSteps', maxSteps, defaultRoleSteps, {
 		unit: 'steps',
@@ -1165,6 +1226,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles[role] } : {}),
 			model,
 			reasoningEffort,
+			cacheLifetime: lifetimes[role],
 			systemPrompt,
 			tools: [
 				...(await readingTools(opened, role, commands, explorer(provider))),
@@ -1199,6 +1261,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles.executor } : {}),
 			model: executor.model,
 			reasoningEffort: executor.reasoningEffort,
+			cacheLifetime: lifetimes.executor,
 			systemPrompt: prompt(
 				'executor',
 				systemPrompts.executor,
