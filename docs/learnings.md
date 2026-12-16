@@ -834,6 +834,62 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
 
+## The baseline of #186, read role by role
+
+`evals:roles` read the records of the baseline of #186
+(`evals/results/2026-11-28T13-54-31-823Z-default-workflow`, $9.43 in all), role by role. It led
+to [a later review sending the reviewer only what it does not have](decisions.md#a-later-review-sends-the-reviewer-only-what-it-does-not-have).
+
+### The reviewer's cache held, and it paid to write what it had already been sent
+
+- **What happened:** the reviewer was 40 % of the cost, and $2.64 of its share was cache writes,
+  although its cache never expired between rounds.
+- **Evidence:** each round's first call read the whole earlier conversation from the cache. What
+  each round wrote, between 8,000 and 13,000 tokens, was mostly sent before: the request and the
+  plan in every round, and a phase's whole diff again in a review after a rejection. `complex`
+  reviews four times a run.
+- **What changed:** a later review leaves out what the reviewer's conversation already holds. A
+  longer cache lifetime would not have helped, since none expired.
+
+### The planner's cost is its output, mostly reasoning
+
+- **What happened:** the planner was 49 % of the cost, $2.43 of it output, mostly reasoning.
+- **What changed:** nothing in code: its reasoning effort is configuration, so the next measurement
+  runs it at `medium` with `--role`, and a change of default would be a pull request of its own.
+
+## The measurement of a later review that sends only what the reviewer lacks (2026-12-14)
+
+The maintainer measured
+[a later review sending the reviewer only what it does not have](decisions.md#a-later-review-sends-the-reviewer-only-what-it-does-not-have)
+against `feat/router-integration` at `bf064f8`: three runs of each task on each side, $2.89 before
+and $2.87 after at list prices (`evals/results/2026-12-13T23-17-19-044Z-default-workflow` and
+`evals/results/2026-12-14T02-12-25-963Z-default-workflow`), then `session` three more times
+(`evals/results/2026-12-14T11-04-35-269Z-default-workflow`).
+
+### A review round costs less where a run reviews more than once
+
+- **What happened:** the reviewer's cost per round fell where a run reviews several phases or
+  after a rejection, and stayed where a run reviews once.
+- **Evidence:** per round, `complex` $0.040 to $0.032, with 3.0 and 3.3 rounds a run; `big-docs`
+  $0.063 to $0.058; `session` $0.032 to $0.030; `bugfix`, one review a run, $0.018 both times.
+  `evals:compare` found `bugfix` cheaper past the spread and the other tasks' cost the same.
+- **What changed:** nothing more: the change does what it was for, and the saving grows with the
+  rounds a run reviews.
+
+### A false approval came from a run the change did not touch
+
+- **What happened:** `evals:compare` called it a regression: one `session` run of three left an
+  `@ts-expect-error` in a test, which the task forbids, and the reviewer approved every phase.
+- **Evidence:**
+  - The run's hidden tests, `test`, `typecheck` and `lint` all passed; the directive was the one
+    failure. The reference tests an invalid priority with `as never`.
+  - Every `session` prompt is a run of one phase, reviewed once: 3.0 rounds for three prompts,
+    with no rejection, so each review got the request, the plan and the whole diff, as before the
+    change.
+  - Three more `session` runs on the same head were accepted, with no false approval.
+- **What changed:** nothing. A reviewer that misses a suppression is the failure seen with
+  `strict-lint` on 2026-11-30, not this change's.
+
 ## The router's thresholds on Jev (2026-12-13)
 
 The maintainer ran `pnpm run evals:router -- --held-out` with Jev deciding, one call a case and

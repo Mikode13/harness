@@ -64,7 +64,7 @@ export const phasedExecutorInstructions = `${phasedExecutorTask} Before you fini
 // for a way to test nor claims a result it could not have.
 export const phasedExecutorInstructionsWithoutCommands = `${phasedExecutorTask} You have no command that runs the project's tests or checks, so you cannot run them. Say in your summary that they were not run.`;
 
-const phasedReviewerTask = `Review one phase of a plan: you get the request, the plan, the phase, and the diff of what the phase changed. Independently inspect the repository and the surrounding code; do not rely on the executor's narrative. Use showChanges when you need everything the task has changed so far, such as a problem that spans phases. Judge the phase against the request and its goal and done criteria: correctness and logic errors, a check silenced instead of the defect it flagged being fixed, important failure paths, unused or artificial abstractions, races or shared state, API contract breaks, boundary violations, regressions, scope, and test quality. Do not ask for what a later phase of the plan does. ${fixWhatChecksFlag} Say when the plan itself is wrong for the request, so the phase cannot be right however it is done. Feedback must contain actionable engineering findings, not a general summary. ${conciseCommunication}`;
+const phasedReviewerTask = `Review one phase of a plan: you get the request, the plan, the phase, and the diff of what the phase changed. A later review in the same run leaves out the request and the plan you already have, unless the plan changed, and a phase you rejected comes back with the changes since your review of it: judge it with what that review saw. Independently inspect the repository and the surrounding code; do not rely on the executor's narrative. Use showChanges when you need everything the task has changed so far, such as a problem that spans phases. Judge the phase against the request and its goal and done criteria: correctness and logic errors, a check silenced instead of the defect it flagged being fixed, important failure paths, unused or artificial abstractions, races or shared state, API contract breaks, boundary violations, regressions, scope, and test quality. Do not ask for what a later phase of the plan does. ${fixWhatChecksFlag} Say when the plan itself is wrong for the request, so the phase cannot be right however it is done. Feedback must contain actionable engineering findings, not a general summary. ${conciseCommunication}`;
 
 export const phasedReviewerInstructions = `You are the reviewer agent. The executor was told to run the project's tests and checks before finishing a phase, and to finish only when they pass, or to say which ones fail and why. Unless the harness's own results are given, whether they pass is the one thing to take from its summary: do not run them yourself, and do not approve a phase whose summary says that any of them fail. ${phasedReviewerTask}`;
 
@@ -112,6 +112,17 @@ interface Course {
 	readonly verification?: Verification;
 	/** What the executor must fix first, from the checks or the reviewer. */
 	readonly feedback?: string;
+	/**
+	 * What the reviewer, which keeps its conversation, was already sent in this run: the request,
+	 * and this plan. A later review sends them again only once the plan changed.
+	 */
+	readonly briefed?: { readonly plan: Plan };
+	/**
+	 * Where the run's record stood when the reviewer last read the phase in progress's diff, once
+	 * it went back to the executor after that: the next review is sent the changes since then,
+	 * since the reviewer has the earlier diff in its conversation.
+	 */
+	readonly lastReview?: number;
 }
 
 /** A phase the executor says is done. */
@@ -252,11 +263,22 @@ const executorPrompt = (course: Course): string =>
  */
 export const reviewerPrompt = (
 	request: string,
-	input: Pick<Reviewing, 'plan' | 'at' | 'done' | 'summary' | 'verification' | 'diff'>,
+	input: Pick<Reviewing, 'plan' | 'at' | 'done' | 'summary' | 'verification' | 'diff'> &
+		Pick<Course, 'briefed' | 'lastReview'>,
 ): string =>
 	[
-		`Original user request:\n---\n${request}\n---`,
-		`The plan:\n---\n${renderPlan(input.plan, input.at, input.done)}\n---`,
+		// The reviewer keeps its conversation: what it was sent in this run is there already.
+		...(input.briefed === undefined
+			? [
+					`Original user request:\n---\n${request}\n---`,
+					`The plan:\n---\n${renderPlan(input.plan, input.at, input.done)}\n---`,
+				]
+			: input.briefed.plan === input.plan
+				? ['The request and the plan are the ones of your earlier review in this run.']
+				: [
+						'The request is the one of your earlier review in this run. The plan changed since:',
+						`The plan:\n---\n${renderPlan(input.plan, input.at, input.done)}\n---`,
+					]),
 		`The phase to review:\n---\n${phaseOf(input)}\n---`,
 		`Executor summary (context only; verify it independently):\n---\n${input.summary}\n---`,
 		...(input.verification
@@ -264,7 +286,9 @@ export const reviewerPrompt = (
 					`The harness ran the required checks itself, for the files as they are now; these results, not the executor's word, say whether they pass:\n---\n${describeChecks(input.verification)}\n---`,
 				]
 			: []),
-		`What this phase changed:\n---\n${input.diff === '' ? 'Nothing the history recorded.' : input.diff}\n---`,
+		input.lastReview === undefined
+			? `What this phase changed:\n---\n${input.diff === '' ? 'Nothing the history recorded.' : input.diff}\n---`
+			: `What changed since your last review of this phase, whose diff and findings are earlier in this conversation; judge the phase as a whole, and use showChanges for all of it:\n---\n${input.diff === '' ? 'Nothing the history recorded.' : input.diff}\n---`,
 		reviewFormat,
 	].join('\n\n');
 
@@ -679,7 +703,7 @@ export class PhasedOrchestrator implements Agent {
 		// Nothing writes between the two: the executor is done, and the checks have run.
 		const reviewed = await this.mark(options);
 		try {
-			diff = await this.changes.since(executed.mark, options);
+			diff = await this.changes.since(executed.lastReview ?? executed.mark, options);
 		} catch (error) {
 			throw classifyLocalFailure(error, 'The harness could not read what the phase changed');
 		}
@@ -691,7 +715,9 @@ export class PhasedOrchestrator implements Agent {
 		};
 	}
 
-	private reviewed(review: PhaseReview, input: Reviewing): Transition {
+	private reviewed(review: PhaseReview, reviewing: Reviewing): Transition {
+		// From now on in this run, the reviewer has the request and this plan.
+		const input: Reviewing = { ...reviewing, briefed: { plan: reviewing.plan } };
 		if (review.decision === 'rejected') return this.rejected(input, review.feedback);
 		if (review.decision === 'replan')
 			return this.toPlanner(input, `The reviewer: ${review.feedback}`);
@@ -750,15 +776,27 @@ export class PhasedOrchestrator implements Agent {
 	}
 
 	/** Back to the executor with `feedback`, or, after too many rejections in a row, to the planner. */
-	private rejected(course: Course, feedback: string): Transition {
+	private rejected(course: Course | Reviewing, feedback: string): Transition {
 		const rejections = course.rejections + 1;
+		// After a review, the next one is sent what changed since it; after the checks alone, since
+		// the review before them, if any.
+		const lastReview = 'reviewed' in course ? course.reviewed : course.lastReview;
 		if (rejections >= this.limits.rejections) {
 			return this.toPlanner(
 				course,
 				`Rejected ${String(rejections)} times in a row; the last time:\n${feedback}`,
 			);
 		}
-		return { type: 'go', stage: 'execute', input: { ...courseOf(course), rejections, feedback } };
+		return {
+			type: 'go',
+			stage: 'execute',
+			input: {
+				...courseOf(course),
+				rejections,
+				feedback,
+				...(lastReview === undefined ? {} : { lastReview }),
+			},
+		};
 	}
 
 	/** To the planner to rethink the phase, or, once it has too often, the end of the run. */
@@ -917,6 +955,7 @@ function afterApproval(input: Reviewing, commits?: CommitReport): Course {
 		mark: input.reviewed,
 		commits: commits ? [...input.commits, commits] : input.commits,
 		...(input.committing ? { committing: input.committing } : {}),
+		...(input.briefed ? { briefed: input.briefed } : {}),
 	};
 }
 
@@ -934,6 +973,7 @@ function courseOf({
 	committing,
 	commits,
 	verification,
+	briefed,
 }: Course): Course {
 	return {
 		plan,
@@ -945,6 +985,7 @@ function courseOf({
 		commits,
 		...(committing ? { committing } : {}),
 		...(verification ? { verification } : {}),
+		...(briefed ? { briefed } : {}),
 	};
 }
 
