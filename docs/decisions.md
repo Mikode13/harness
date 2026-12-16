@@ -3659,9 +3659,10 @@ effort in each request's `output_config.effort`. Anthropic documents that changi
 requests of one conversation invalidates the cached messages, as changing thinking does. On some
 models it also invalidates the cached tools and system prompt. The cache is what lowers the cost
 of the runs most, so the maintainer asked on 2026-12-15 to measure how much a change costs
-before choosing. `--efforts` on the evals' `agent` path measures it on each provider. Whether
-OpenAI's cache survives a change of `reasoning.effort` is not documented, and that measurement
-shows it too.
+before choosing. `--efforts` on the evals' `agent` path measures it on each provider. OpenAI's
+guide does not say whether its cache survives a change of `reasoning.effort`, but its SDK, from
+`openai` 7.23.0, lists `reasoning_effort_changed` among the reasons a response did not reuse the
+cache. The measurement shows what it costs there.
 
 Anthropic offers a way to change effort that keeps the cache: a `system` message in `messages`
 with empty `content` and an `output_config.effort`, behind the beta
@@ -3766,8 +3767,11 @@ tasks.
 - **Telling the writes of each lifetime apart in `Tokens`.** Not done: an agent's calls have a
   single lifetime, so the evals price a role's writes by the lifetime it was given, under
   `model@1h`. A consumer that mixes lifetimes in one run cannot price it from `Tokens` alone.
-- **A lifetime on OpenAI.** OpenAI keeps its cache as it chooses, and what it offers for a longer
-  retention is not settled.
+- **A lifetime on OpenAI.** Nothing to choose. From `openai` 7.23.0, the Responses API's
+  `prompt_cache_options.ttl` is the least time a cache entry is kept, and `'30m'`, its default, is
+  the only value; OpenAI may keep entries longer. `prompt_cache_retention`, deprecated, bounds the
+  most, and only takes `'24h'` from `gpt-5.5` on. A role on OpenAI thus keeps its cache through a
+  pause of up to 30 minutes at its one write price, 1.25 times the input.
 
 **Consequences:**
 
