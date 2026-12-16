@@ -3648,3 +3648,49 @@ and 5, Claude Sonnet 5.5 and Claude Haiku 5.5, with thinking on.
   efforts changing between prompts and all alike, on each provider.
 - When the per-message effort leaves beta, or OpenAI offers one, the cost the measurement finds
   is what adopting it would save.
+
+## Every conversation starts from a chat route and a coding route
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createDefaultRouter` builds a router with two routes, then the consumer's own:
+`chat`, which answers, explains, discusses and gives opinions, and reads the project's files but
+changes nothing, and `coding`, the planner → executor → reviewer orchestrator. A client sends
+every turn of a conversation to it, the first included. `access` builds the two routes on the
+model APIs, the default, or on the Agent SDKs, as two separate ways to run the same catalog.
+`coding: false` leaves the coding route out. A request no route fits now completes with
+`noRouteAnswer`, which tells the user that none of the agents or workflows here can do it,
+instead of an empty response.
+
+**Context:** [#199](https://github.com/Mikode13/harness/issues/199), part of
+[#198](https://github.com/Mikode13/harness/issues/198): one conversational entry point, so the
+CLI and the API do not each wire the router by hand, and the coding orchestrator is one route
+among others rather than the session's only path. The maintainer decided on 2026-12-15 that
+chat may read but not write, on any provider, and gains web search once the harness has one;
+that a turn with no route ends saying no tool here does it and the conversation goes on; and
+that the model APIs and the Agent SDKs are kept as separate ways to build the routes, the SDKs
+a nice to have dropped at the first complication. The product's
+[MVP](https://github.com/Mikode13/harness-docs/blob/main/mvp.md) runs on the model APIs, so they
+are the default.
+
+**Alternatives considered:**
+
+- **Chat on the Agent SDKs only through their permission prompts.** Not chosen: `readOnly`
+  takes the writing tools away instead, `Read`, `Glob` and `Grep` alone on Claude Code and the
+  read-only sandbox on Codex, so no permission mode, `autoApprove` included, can let chat
+  write.
+- **The no-route message left to each client.** Not chosen: every client would word it apart,
+  and a run that says nothing looks like a failure.
+
+**Consequences:**
+
+- `createAgent` takes `readOnly`. On the Agent SDKs it does not hold an agent to the project's
+  folder or keep it from secrets, as a workspace does on the model APIs: what each may read is
+  its SDK's policy.
+- `'agent-sdk'` takes no `workspace`: the Agent SDKs work in the current working directory.
+- The default routes come first, so a close call between one of them and a consumer's route
+  goes to the default one, and chat, which changes nothing, is listed before coding.
+- `noRouteAnswer` is English, whatever the user's language; chat is told to answer in theirs.
+- The CLI's interactive session moves to it in
+  [harness-cli#30](https://github.com/Mikode13/harness-cli/issues/30). Each route's provider,
+  model and access per user is [#200](https://github.com/Mikode13/harness/issues/200).

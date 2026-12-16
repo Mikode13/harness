@@ -286,7 +286,9 @@ each route and for `none`, and, with earlier exchanges, for each one the request
 the requests it routed with their answers; and `decide`, the policy it applies, which the evals
 run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
 questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
-`RecordingAgent` outermost and defaults the decider to Jev.
+`RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
+every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, and
+hands them with the consumer's to `createRouter`.
 
 ### `src/recovery/`
 
@@ -456,7 +458,8 @@ and `src/shared/`: a route is an `Agent`, whatever builds it, and only its infra
 why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
-`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions` and the `Route`,
+`createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions`, `createDefaultRouter` with its
+`CreateDefaultRouterOptions`, `defaultRouteNames`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
@@ -667,7 +670,8 @@ cannot ask or the answer leaves the job ambiguous, it returns `not_applicable` w
 If the decider omits `continues` after a free-text answer, the router returns `which_job` with
 the original confidence. Selecting an option identifies the earlier request directly.
 
-If no route beats `none`, the router returns `not_applicable` with `no_route`. Among routes that
+If no route beats `none`, the router returns `not_applicable` with `no_route` and `noRouteAnswer`
+as its response. Among routes that
 beat `none` and score within 0.075 of the best, the first in `createRouter` runs. It receives
 the run's options and session (the one the options name or the router's own). The router
 keeps `onRecord` for its own record and returns the route's response with `route` and the whole run's

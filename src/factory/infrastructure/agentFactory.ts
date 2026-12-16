@@ -71,6 +71,12 @@ export interface CreateAgentOptions {
 	reasoningEffort?: ReasoningEffort;
 	/** Maps to the provider's permission-bypass mode. Defaults to `false`. */
 	autoApprove?: boolean;
+	/**
+	 * Lets the agent read files but not change them, whatever `autoApprove` says: Claude Code is
+	 * offered only `Read`, `Glob` and `Grep`, and Codex runs in its read-only sandbox, where a
+	 * command may still run but cannot write. Defaults to `false`.
+	 */
+	readOnly?: boolean;
 	/** Defaults to warnings on stderr. */
 	logger?: ILogger;
 }
@@ -92,7 +98,7 @@ const defaultModels = {
  */
 export function createAgent(
 	provider: AgentProvider,
-	{ model, reasoningEffort, autoApprove, logger = new Logger() }: CreateAgentOptions = {},
+	{ model, reasoningEffort, autoApprove, readOnly, logger = new Logger() }: CreateAgentOptions = {},
 ): Agent {
 	let engine: Agent;
 
@@ -102,6 +108,7 @@ export function createAgent(
 				model: model ?? defaultModels.anthropic,
 				reasoningEffort,
 				autoApprove,
+				readOnly,
 				logger,
 			});
 			break;
@@ -110,6 +117,7 @@ export function createAgent(
 				model: model ?? defaultModels.openai,
 				reasoningEffort,
 				autoApprove,
+				readOnly,
 				logger,
 			});
 			break;

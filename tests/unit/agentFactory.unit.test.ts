@@ -394,6 +394,31 @@ describe('createAgent', () => {
 		expect(vi.mocked(query).mock.calls[0]?.[0].options).not.toHaveProperty('permissionMode');
 	});
 
+	it('lets a read-only agent only read, whatever autoApprove says', async () => {
+		const startThread = codexReplying('hi');
+		vi.mocked(query).mockReturnValue(claudeStream([claudeResult('hi')]));
+
+		createAgent('openai', { readOnly: true, autoApprove: true, logger: createLogger() });
+		await createAgent('anthropic', { readOnly: true, logger: createLogger() }).run('prompt', {
+			signal,
+		});
+
+		expect(startThread).toHaveBeenCalledWith(
+			expect.objectContaining({ approvalPolicy: 'never', sandboxMode: 'read-only' }),
+		);
+		expect(vi.mocked(query).mock.calls[0]?.[0].options).toMatchObject({
+			tools: ['Read', 'Glob', 'Grep'],
+		});
+	});
+
+	it('offers Claude Code every tool unless read-only', async () => {
+		vi.mocked(query).mockReturnValue(claudeStream([claudeResult('hi')]));
+
+		await createAgent('anthropic', { logger: createLogger() }).run('prompt', { signal });
+
+		expect(vi.mocked(query).mock.calls[0]?.[0].options).not.toHaveProperty('tools');
+	});
+
 	it('rejects a model the provider does not support', () => {
 		expect(() => createAgent('openai', { model: 'opus', logger: createLogger() })).toThrow(
 			InvalidAgentConfigError,

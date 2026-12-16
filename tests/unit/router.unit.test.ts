@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentResponse, RunOptions } from '../../src/agent/domain/agent.ts';
 import type { RunEntry } from '../../src/agent/domain/runRecord.ts';
 import { createRouter } from '../../src/factory/infrastructure/routerFactory.ts';
-import type {
-	RouteDecider,
-	RouteJudgement,
-	RouteQuestion,
+import {
+	noRouteAnswer,
+	type RouteDecider,
+	type RouteJudgement,
+	type RouteQuestion,
 } from '../../src/routing/domain/router.ts';
 import { JevRouteDecider } from '../../src/routing/infrastructure/jevRouteDecider.ts';
 import {
@@ -101,7 +102,7 @@ describe('createRouter', () => {
 		});
 	});
 
-	it('runs no route when none is likeliest, and completes with why', async () => {
+	it('runs no route when none is likeliest, and tells the user nothing here can do it', async () => {
 		const { fix, explain, list } = routes();
 		const { decider } = scripted({ routes: { explain: 0.1, fix: 0.2, none: 0.7 } });
 		const router = createRouter({ routes: list, decider, logger: logger() });
@@ -110,7 +111,7 @@ describe('createRouter', () => {
 
 		expect(fix.prompts.concat(explain.prompts)).toEqual([]);
 		expect(response).toMatchObject({
-			response: '',
+			response: noRouteAnswer,
 			route: { decision: 'not_applicable', reason: 'no_route', confidence: 0.7 },
 		});
 	});

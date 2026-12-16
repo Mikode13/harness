@@ -86,11 +86,15 @@ const maxOptions = 4;
 
 const whichJob = 'Which earlier request does this continue?';
 
+/** What a request no route can run is answered with. */
+export const noRouteAnswer = 'None of the agents or workflows available here can do this.';
+
 /**
  * Chooses, for each request, the route that runs it, and runs it: an `Agent` a consumer runs as
  * any other. It asks the user which earlier request a request continues when two are both
- * likely, through `RunOptions.ask`. If the job remains unclear or `none` is the likeliest, the run
- * completes as `not_applicable` with an empty `response` and `route` saying why.
+ * likely, through `RunOptions.ask`. If the job remains unclear or no route beats `none`, the run
+ * completes as `not_applicable` with `route` saying why: with `noRouteAnswer` as its `response`
+ * when no route fits, and an empty one when the user must say which job.
  *
  * Its conversation is the requests it routed and what each run answered, so a request that
  * continues one of them can be told apart. It runs one request at a time.
@@ -124,7 +128,9 @@ export class RouterAgent implements Agent {
 		);
 		if (decision.choice.decision === 'not_applicable') {
 			return {
-				response: '',
+				// The user is told why nothing ran; a run that needs them to say which job is told by
+				// its `route`, as the router had no `ask` to ask them with.
+				response: decision.choice.reason === 'no_route' ? noRouteAnswer : '',
 				duration: secondsSince(started),
 				session: { ...session },
 				route: decision.choice,
