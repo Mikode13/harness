@@ -3557,7 +3557,8 @@ tags: #mikode-harness #routing #api-design
 request, which of the consumer's agents and workflows runs it, or that none can, and runs it. The
 decision travels in `AgentResponse.route`, with the decider's confidence. When a request continues
 one of two or more earlier requests and the decider cannot tell which, the router asks through
-`RunOptions.ask`; without `ask` it ends as `not_applicable`. The default decider is Jev, behind the
+`RunOptions.ask`. If it cannot ask or the reply leaves the job ambiguous, it stops with
+`which_job` after at most one question. The default decider is Jev, behind the
 `RouteDecider` port, which a consumer can replace.
 
 **Context:** #17 asked for a router; `evals/router/cases.json` fixed what it must get right before it
@@ -3587,11 +3588,20 @@ continues, with `new`, and words its own question to the user from the earlier r
   [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
   another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
   `pnpm run evals:router`.
-- The router runs the likeliest route however unsure the decider is of it: a minimum
-  confidence waits for enough examples to set one. `hinted-job-readme`, where Jev runs a route
-  for a job none fits, is a known failure kept to compare deciders on.
-- Jev's usage is not in the run's `Tokens`, as the context triage's is not, so a routed run's
-  tokens are its route's.
+- The order of the decider's scores never chooses a route. `none` tied for first place runs no
+  route. A route must beat `none` to enter a close call, so list order cannot promote a route
+  that the decider rates at or below no match. Among qualifying routes within 0.075 of the
+  best, the first in `createRouter` wins. The maintainer chose this on 2026-12-14 over running no
+  route on a tie, which would refuse a request both routes accept, and over asking the user,
+  since most close calls, such as `fix` against `code-workflow`, are between two ways of doing
+  the same thing. A consumer lists the routes that only read first to have a close call read.
+  Even a low score can win. A minimum confidence waits for enough examples to set one.
+  `hinted-job-readme`, where Jev runs a route for a job none fits, is a known failure kept
+  to compare deciders on.
+- A routed run's `Tokens` count only the route. On 2026-12-14 the maintainer confirmed that
+  Jev's marginal cost is small enough to leave out for now, even at an extra cent per decision.
+  Jev is a separate model that returns probabilities and generates no text. Revisit accounting
+  if we change the deciding model or its role.
 - The router keeps its conversation in memory: it takes no snapshot, and a new router starts
   with no earlier requests.
 - A route is an `Agent`. A workflow of `createWorkflow`, whose run gives a typed result, becomes
@@ -3599,6 +3609,45 @@ continues, with `new`, and words its own question to the user from the earlier r
   stopped or completed, as the answer the router keeps. The maintainer asked for it on
   [#193](https://github.com/Mikode13/harness/pull/193#issuecomment-7657274811); discovering,
   composing and saving workflows at run time is #194.
+
+## Changing the effort per message waits until it leaves beta
+
+tags: #mikode-harness #cost #prompt-caching
+
+**Decision:** the harness does not use Anthropic's per-message effort. It stays on the radar. It
+is reconsidered when it leaves beta, or when OpenAI offers an equivalent. Whether #201 changes
+the effort inside a conversation, or fixes it when the conversation starts, is decided from a
+measurement of what a change costs through the cache.
+
+**Context:** #201 adapts each role's effort to the task's complexity. `ClaudeLLMClient` sends the
+effort in each request's `output_config.effort`. Anthropic documents that changing it between two
+requests of one conversation invalidates the cached messages, as changing thinking does. On some
+models it also invalidates the cached tools and system prompt. The cache is what lowers the cost
+of the runs most, so the maintainer asked on 2026-12-15 to measure how much a change costs
+before choosing. `--efforts` on the evals' `agent` path measures it on each provider. Whether
+OpenAI's cache survives a change of `reasoning.effort` is not documented, and that measurement
+shows it too.
+
+Anthropic offers a way to change effort that keeps the cache: a `system` message in `messages`
+with empty `content` and an `output_config.effort`, behind the beta
+`mid-conversation-output-config-2026-07-01`. It works on Claude Fable 5.2 and 5.1, Claude Opus 5.5
+and 5, Claude Sonnet 5.5 and Claude Haiku 5.5, with thinking on.
+
+**Alternatives considered:**
+
+- **Adopting the per-message effort now.** Not chosen by the maintainer: it is a beta, only on
+  Anthropic, and the harness keeps both providers behind one contract. It would make the change
+  of effort cost nothing on Claude only.
+- **Fixing the effort per route or role when the conversation starts.** It keeps the cache
+  whole, since it never changes inside a conversation. It is the option the measurement decides
+  on.
+
+**Consequences:**
+
+- #201's verification starts with the measurement: `session` on the `agent` path, with the
+  efforts changing between prompts and all alike, on each provider.
+- When the per-message effort leaves beta, or OpenAI offers one, the cost the measurement finds
+  is what adopting it would save.
 
 ## Every conversation starts from a chat route and a coding route
 

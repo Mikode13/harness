@@ -84,6 +84,13 @@ export interface RunSettings {
 	judges: readonly JudgeName[];
 	/** Replaces the task's pause between prompts, to try a task quickly. */
 	pauseMinutes?: number;
+	/**
+	 * On the `agent` path, the effort of each prompt in place of the executor's, one for each of
+	 * the task's prompts. The agent is built again from its saved conversation before each prompt
+	 * after the first, as a server would, so a change of effort mid-conversation shows what it
+	 * costs through the cache.
+	 */
+	efforts?: readonly RoleModel['reasoningEffort'][];
 }
 
 // The explorers the roles send, on their provider's cheap model, as `createLLMOrchestrator` builds them.
@@ -416,8 +423,11 @@ export interface TaskResult {
 /** One task's agent across its prompts, and how a server would restart it between two. */
 interface TaskAgent {
 	readonly agent: Agent;
-	/** Saves its conversations through JSON and builds it afresh from them. */
-	restart(): Promise<TaskAgent>;
+	/**
+	 * Saves its conversations through JSON and builds it afresh from them, at `effort` when given:
+	 * only the `agent` path takes one.
+	 */
+	restart(effort?: RoleModel['reasoningEffort']): Promise<TaskAgent>;
 }
 
 /** The workflow of `createLLMOrchestrator`, with the task's commands and required checks. */
@@ -453,7 +463,7 @@ async function workflowOf(
  * run them, which is what a workflow's required checks and review add.
  */
 async function directAgentOf(settings: RunSettings, workspace: string): Promise<TaskAgent> {
-	const { provider, model, reasoningEffort } = rolesOf(settings).executor;
+	const { provider, model, reasoningEffort: executorEffort } = rolesOf(settings).executor;
 	const workspaceOptions = {
 		roots: [{ path: workspace, access: 'write' as const }],
 		stateDirectory: stateDirectoryOf(workspace),
@@ -462,7 +472,10 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 		commands: taskCommands(),
 		formatter: taskFormatter,
 	});
-	const build = (restore?: ConversationSnapshot) =>
+	const build = (
+		reasoningEffort: RoleModel['reasoningEffort'] | undefined,
+		restore?: ConversationSnapshot,
+	) =>
 		createLLMAgent(provider, {
 			model,
 			reasoningEffort,
@@ -472,14 +485,23 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 			autoApprove: true,
 			...(restore ? { restore } : {}),
 		});
-	const wrap = (agent: ReturnType<typeof build>): TaskAgent => ({
+	const wrap = (
+		agent: ReturnType<typeof build>,
+		effort: RoleModel['reasoningEffort'] | undefined,
+	): TaskAgent => ({
 		agent,
-		restart: () =>
-			Promise.resolve(
-				wrap(build(JSON.parse(JSON.stringify(agent.snapshot())) as ConversationSnapshot)),
-			),
+		restart: next => {
+			const kept = next ?? effort;
+			return Promise.resolve(
+				wrap(
+					build(kept, JSON.parse(JSON.stringify(agent.snapshot())) as ConversationSnapshot),
+					kept,
+				),
+			);
+		},
 	});
-	return wrap(build());
+	const first = settings.efforts?.[0] ?? executorEffort;
+	return wrap(build(first), first);
 }
 
 /**
@@ -499,7 +521,8 @@ export async function runTask(task: Task, settings: RunSettings): Promise<TaskRe
 		if (index > 0) {
 			if (pause > 0) await sleep(pause * 60_000);
 			// As a server would: the session through JSON, into an agent built afresh.
-			if (task.restoreBetween) current = await current.restart();
+			const effort = settings.efforts?.[index];
+			if (task.restoreBetween || effort !== undefined) current = await current.restart(effort);
 		}
 		const agent = current.agent;
 		const recorder = new Recorder(join(settings.folder, `record-${String(index + 1)}.jsonl`));

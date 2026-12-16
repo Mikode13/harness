@@ -44,6 +44,7 @@ pnpm run evals -- --runs 3                     # every task, 3 runs each, the de
 pnpm run evals -- --task complex --profile anthropic
 pnpm run evals -- --task bugfix --path agent --model anthropic:sonnet:high
 pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
+pnpm run evals -- --task session --path agent --model anthropic:sonnet:high --efforts low,high,low
 pnpm run evals:compare -- evals/results/<before> evals/results/<after>
 pnpm run evals:compare -- evals/results/<before> evals/results/<again> vs evals/results/<after>
 pnpm run evals:rescore -- evals/results/<one>  # the mutant score again, in kept workspaces
@@ -179,12 +180,13 @@ measure, such as quality when the judges failed, moves only with three values a 
 
 ## Which eval proves which change
 
-| Change                                   | How to measure it                                                                                                                                                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| What the workflow buys over one agent    | `bugfix` and `complex` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`. |
-| A role on a cheaper model                | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `complex`, since a plan can cover the checklist and still leave the executor more to do.                                                                 |
-| The cache across a person's pause (#185) | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.            |
-| The router (#17)                         | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.             |
+| Change                                      | How to measure it                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What the workflow buys over one agent       | `bugfix` and `complex` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`.                                                                                                            |
+| A role on a cheaper model                   | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `complex`, since a plan can cover the checklist and still leave the executor more to do.                                                                                                                                                                            |
+| The cache across a person's pause (#185)    | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.                                                                                                                       |
+| Changing the effort mid-conversation (#201) | `session --path agent --pause-minutes 0` with `--efforts`, such as `low,high,low`, against the same efforts all alike, such as `high,high,high`, on one model: the agent is built again before each prompt in both, so what differs is the change of effort, and the second and third prompts show what it costs through the cache. On each provider. |
+| The router (#17)                            | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.                                                                                                                        |
 
 The provider reports cache writes of every lifetime in one count, and so does the harness's
 `Tokens`: until it tells them apart, `session` shows what the writes cost, not which lifetime

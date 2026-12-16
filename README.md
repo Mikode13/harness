@@ -405,13 +405,17 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
   ```
 
-- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when no route can do what the
-  request asks: nothing runs, and the run completes with `noRouteAnswer` as its `response`, which
-  tells the user none of the agents or workflows here can do it. The router goes on with the next
-  request.
+- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` is the likeliest,
+  alone or tied. No agent runs, and the run completes with `noRouteAnswer` as its `response`,
+  which tells the user none of the agents or workflows here can do it, and the probability of
+  `none` as its `confidence`. The router goes on with the next request.
+- Only routes that score strictly above `none` can run. Among those within 0.075 of the best
+  score, the first in `routes` wins. List read-only routes first to prefer them in close calls.
 - The router keeps the requests it routed and what each answered. When a request continues one
   of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
-  requests as the options; without `ask`, it ends as `not_applicable` with `reason: 'which_job'`.
+  requests as the options. It returns `not_applicable` with `reason: 'which_job'` if it cannot
+  ask, if your reply leaves several jobs likely, or if the decider omits `continues` after
+  a free-text reply. A decider can use `fresh` to identify a new job explicitly.
   A request that clearly continues one of them reaches its route with that request added.
 - Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
   route runs them: it passes that session to the route and returns it in every response, a
@@ -423,8 +427,11 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
   latest eight requests the router routed with what each run answered, each cut to 2,000: what
   a route answered can quote the repository or a command's output. Pass a `decider` of your own
-  to keep them in. Jev's usage is not in `tokens`. A consumer may pass a `decider` of its own, such as a deterministic one in
-  its tests.
+  to keep them in. Jev's usage is not in `tokens`.
+- A custom decider must score every route and `none`, with no other names. Each distribution
+  (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
+  sum to 1 within 0.005 per value, the most that rounding each to two decimals moves the total.
+  Invalid scores end the run with an `UnrecoverableError`.
 
 #### The routes every conversation starts from
 
