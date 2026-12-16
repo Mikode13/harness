@@ -563,6 +563,29 @@ describe('the phased orchestrator', () => {
 			expect(reviewer.run).toHaveBeenCalledTimes(1);
 			expect(reviewer.prompts[0]).toContain('The harness ran the required checks itself');
 			expect(reviewer.prompts[0]).toContain('- test: passed, exited with code 0');
+			// No review read the phase before its checks failed, so the first one gets its whole diff.
+			expect(reviewer.prompts[0]).toContain('What this phase changed:\n---\ndiff since 0');
+		});
+
+		it('sends the review after a rejection and failing checks what changed since that rejection', async () => {
+			const { verifier } = verifierOf(passed, failing, passed, passed);
+			const executor = scripted(done('a'), done('b'), done('c'));
+			const reviewer = scripted(rejected('the null case breaks'), approved);
+
+			await orchestrator({
+				planner: scripted(planOf('parse')).agent,
+				executor: executor.agent,
+				reviewer: reviewer.agent,
+				verifier,
+				// Two rejections in a row would send the phase to the planner.
+				limits: { rejections: 3 },
+			}).run('task', { signal });
+
+			expect(executor.prompts[2]).toContain('The required checks do not pass');
+			expect(reviewer.run).toHaveBeenCalledTimes(2);
+			// The checks in between keep the rejected review's mark: the reviewer has the diff before it.
+			expect(reviewer.prompts[1]).toContain('What changed since your last review of this phase');
+			expect(reviewer.prompts[1]).toContain('diff since 1');
 		});
 
 		it('counts failing checks as rejections, so a phase that never passes reaches the planner', async () => {
@@ -627,6 +650,9 @@ describe('the phased orchestrator', () => {
 			);
 			expect(verify).toHaveBeenCalledTimes(4);
 			expect(reviewer.run).toHaveBeenCalledTimes(2);
+			// The approved review read the phase up to its mark; the next one gets what the fix changed.
+			expect(reviewer.prompts[1]).toContain('What changed since your last review of this phase');
+			expect(reviewer.prompts[1]).toContain('diff since 1');
 			expect(result.verification).toEqual(passed);
 			expect(result.phases).toEqual([
 				{ goal: 'parse', status: 'approved', summary: 'b', verification: passed },
