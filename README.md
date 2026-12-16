@@ -990,6 +990,14 @@ createLLMOrchestrator({
 
 `createLLMAgent` takes one number, 65 by default.
 
+Anthropic keeps what a call writes to its cache for five minutes after the last call that read
+it. `cacheLifetime: '1h'` on `createLLMAgent` keeps it for an hour, for an agent whose next call
+may come later, such as one that waits for its user; on `createLLMOrchestrator` it names the
+roles, as `{ reviewer: '1h' }`. An hour-long write costs twice the input price, a five-minute one
+1.25 times, and a read the same, so an hour pays only when calls come more than five minutes
+apart. It is for Anthropic only: OpenAI keeps its cache at least 30 minutes, which cannot be
+changed, and an agent or a role on OpenAI given one is refused with `InvalidAgentConfigError`.
+
 A run also watches for a model that is stuck. Two endings of one command, with the same input,
 are alike when it printed the same, all of it, colors aside and the times a known test runner
 prints, and either failed both times or passed with no file changed between them: a check that

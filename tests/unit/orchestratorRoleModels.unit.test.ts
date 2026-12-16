@@ -1,14 +1,23 @@
+import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLLMOrchestrator } from '../../src/factory/infrastructure/agentLLMFactory.ts';
+import {
+	createLLMAgent,
+	createLLMOrchestrator,
+} from '../../src/factory/infrastructure/agentLLMFactory.ts';
 import { InvalidAgentConfigError } from '../../src/shared/domain/errors.ts';
+import { fakeClaudeSdk } from '../support/fakeClaudeSdk.ts';
 
-// The error classes stay real: the client classifies failures by them.
+// The error classes stay real: the clients classify failures by them.
 vi.mock('openai', async importOriginal => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	default: vi.fn(),
+}));
+vi.mock('@anthropic-ai/sdk', async importOriginal => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	default: vi.fn(),
 }));
@@ -146,5 +155,87 @@ describe('createLLMOrchestrator roles', () => {
 				roles: { reviewer: { provider: 'openai', model: 'opus', reasoningEffort: 'high' } },
 			}),
 		).rejects.toBeInstanceOf(InvalidAgentConfigError);
+	});
+});
+
+interface ClaudeRequest {
+	system?: string | { text: string }[];
+	cache_control?: { type: string; ttl?: string };
+}
+
+/** The cache mark each role's Claude requests carried, by the role its instructions name. */
+function claudeRecording(): Record<string, ClaudeRequest['cache_control']> {
+	const seen: Record<string, ClaudeRequest['cache_control']> = {};
+	const create = vi.fn((params: unknown) => {
+		const request = params as ClaudeRequest;
+		const system =
+			typeof request.system === 'string' ? request.system : (request.system?.[0]?.text ?? '');
+		const role = /^You are the (\w+) agent/.exec(system)?.[1] ?? 'other';
+		seen[role] = request.cache_control;
+		return Promise.resolve({
+			stop_reason: 'end_turn',
+			stop_details: null,
+			content: [{ type: 'text', text: everyRole, citations: null }],
+			usage: {
+				input_tokens: 1,
+				cache_read_input_tokens: 0,
+				cache_creation_input_tokens: 0,
+				output_tokens: 1,
+			},
+		});
+	});
+	vi.mocked(Anthropic).mockImplementation(function () {
+		return fakeClaudeSdk(create);
+	});
+	return seen;
+}
+
+describe('createLLMOrchestrator cacheLifetime', () => {
+	it('keeps the cache of each role it names for that long, and five minutes for the others', async () => {
+		const seen = claudeRecording();
+		const orchestrator = await createLLMOrchestrator({
+			provider: 'anthropic',
+			workspace: repository(),
+			logger,
+			cacheLifetime: { reviewer: '1h' },
+		});
+		await orchestrator.run('Change it', { signal: new AbortController().signal });
+
+		expect(seen).toMatchObject({
+			planner: { type: 'ephemeral' },
+			executor: { type: 'ephemeral' },
+			reviewer: { type: 'ephemeral', ttl: '1h' },
+		});
+		expect(seen.planner).not.toHaveProperty('ttl');
+		expect(seen.executor).not.toHaveProperty('ttl');
+	});
+
+	it.each([
+		['not an object', '1h'],
+		['a role that does not exist', { critic: '1h' }],
+		['a lifetime Claude does not have', { reviewer: '15m' }],
+		['a role on OpenAI', { planner: '1h' }],
+	])('refuses a cacheLifetime that is %s', async (_, cacheLifetime) => {
+		openAIRecording();
+		claudeRecording();
+
+		// The default mix: OpenAI plans and executes, Anthropic reviews.
+		await expect(
+			createLLMOrchestrator({
+				workspace: repository(),
+				logger,
+				cacheLifetime: cacheLifetime as never,
+			}),
+		).rejects.toBeInstanceOf(InvalidAgentConfigError);
+	});
+});
+
+describe('createLLMAgent cacheLifetime', () => {
+	it('refuses one for an agent on OpenAI', () => {
+		openAIRecording();
+
+		expect(() =>
+			createLLMAgent('openai', { systemPrompt: 'Be brief.', cacheLifetime: '1h', logger }),
+		).toThrow(InvalidAgentConfigError);
 	});
 });

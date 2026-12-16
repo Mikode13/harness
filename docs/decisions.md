@@ -3659,9 +3659,10 @@ effort in each request's `output_config.effort`. Anthropic documents that changi
 requests of one conversation invalidates the cached messages, as changing thinking does. On some
 models it also invalidates the cached tools and system prompt. The cache is what lowers the cost
 of the runs most, so the maintainer asked on 2026-12-15 to measure how much a change costs
-before choosing. `--efforts` on the evals' `agent` path measures it on each provider. Whether
-OpenAI's cache survives a change of `reasoning.effort` is not documented, and that measurement
-shows it too.
+before choosing. `--efforts` on the evals' `agent` path measures it on each provider. OpenAI's
+guide does not say whether its cache survives a change of `reasoning.effort`, but its SDK, from
+`openai` 7.23.0, lists `reasoning_effort_changed` among the reasons a response did not reuse the
+cache. The measurement shows what it costs there.
 
 Anthropic offers a way to change effort that keeps the cache: a `system` message in `messages`
 with empty `content` and an `output_config.effort`, behind the beta
@@ -3729,3 +3730,53 @@ are the default.
 - The CLI's interactive session moves to it in
   [harness-cli#30](https://github.com/Mikode13/harness-cli/issues/30). Each route's provider,
   model and access per user is [#200](https://github.com/Mikode13/harness/issues/200).
+
+## An agent on Anthropic can keep its cache for an hour
+
+tags: #mikode-harness #cost #prompt-caching
+
+**Decision:** `createLLMAgent` takes `cacheLifetime`, `'5m'` or `'1h'`, and `createLLMOrchestrator`
+takes one per role, as `{ reviewer: '1h' }`. Every cache mark of the agent's calls has that
+lifetime. Five minutes stays the default, and a request without `cacheLifetime` is the same as
+before. Only on Anthropic: an agent or a role on OpenAI given one is refused.
+After measuring it on 2026-12-16, the maintainer keeps an hour as an option and five minutes as
+the default.
+
+**Context:** #185 found that a call made more than five minutes after the one before it writes the
+whole context to the cache again. A person's pause causes it, and so does a reviewer waiting for
+the executor. In the measured run of #111, four gaps of 9 to 13 minutes cost the reviewer most of
+its $4.42. An hour-long write costs twice the input price, a five-minute one 1.25 times, and a read
+the same. A replay of that run at hour-long prices estimated $1.73 saved. On 2026-12-15 the
+maintainer asked to measure whether an hour pays, so the harness needs a way to choose it.
+
+The measurement, in [learnings](learnings.md#the-measurement-of-an-hour-long-cache-2026-12-16),
+found that an hour saved 12 % of a session whose pauses ran past five minutes and cost 28 % more
+of one without pauses, and that a reviewer inside one run gained nothing, since its cache did not
+expire between rounds. The maintainer expects a person's pauses to run longer than the evals',
+since a person is not always at the computer, and a run that goes back to the same executor after
+a long round to call it more than five minutes after its last call, so that an hour pays for many
+tasks.
+
+**Alternatives considered:**
+
+- **An hour by default.** Not chosen: inside a run no measured role waits five minutes, and a
+  session without long pauses costs 28 % more.
+- **The lifetime chosen per run, or only while a run waits for an answer.** Not built: whether a
+  pause will run long is not known when a call is made, so the consumer, which knows how its
+  conversations go, chooses.
+- **Telling the writes of each lifetime apart in `Tokens`.** Not done: an agent's calls have a
+  single lifetime, so the evals price a role's writes by the lifetime it was given, under
+  `model@1h`. A consumer that mixes lifetimes in one run cannot price it from `Tokens` alone.
+- **A lifetime on OpenAI.** Nothing to choose. From `openai` 7.23.0, the Responses API's
+  `prompt_cache_options.ttl` is the least time a cache entry is kept, and `'30m'`, its default, is
+  the only value; OpenAI may keep entries longer. `prompt_cache_retention`, deprecated, bounds the
+  most, and only takes `'24h'` from `gpt-5.5` on. A role on OpenAI thus keeps its cache through a
+  pause of up to 30 minutes at its one write price, 1.25 times the input.
+
+**Consequences:**
+
+- `--cache-lifetime` on the evals keeps every role on Anthropic, or the role it names, for an hour,
+  and prices its steps at the hour-long write.
+- The explorers, the committer and the summary of what was undone keep five minutes.
+- A client that serves conversations with long pauses passes `'1h'` to the roles that carry the
+  conversation between turns. Whether the CLI or the API does so by default is theirs to decide.

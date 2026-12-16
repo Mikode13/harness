@@ -6,6 +6,7 @@ import { isLLMReasoningEffortOf } from '../src/index.ts';
 import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
+	cacheLifetimesFromArguments,
 	paths,
 	type Profile,
 	profiles,
@@ -26,6 +27,7 @@ const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile defaul
                   [--path workflow|agent] [--model provider:model:effort]
                   [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
                   [--pause-minutes <n>] [--efforts <effort>,<effort>,...]
+                  [--cache-lifetime [role=]5m|1h]...
                   [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
@@ -35,6 +37,8 @@ every role, and that agent, on one model; --role puts one role on its own, after
 --efforts, with --path agent, gives that agent one effort for each of a task's prompts, and builds
 it again from its saved conversation before each prompt after the first: what changing the effort
 mid-conversation costs through the cache, against the same efforts all alike.
+--cache-lifetime 1h keeps the cache of every role on Anthropic for an hour, and role=1h that
+role's, priced at the hour-long write; the others keep five minutes.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
 the roles need are set and accepted, and asks each judge on a subscription for a word, to check
 that its command line is logged in and has usage left; --skip-preflight leaves that out. The roles need the API keys
@@ -56,6 +60,7 @@ const { values } = parseArgs({
 		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
 		efforts: { type: 'string' },
+		'cache-lifetime': { type: 'string', multiple: true },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },
 		help: { type: 'boolean', default: false },
@@ -88,6 +93,16 @@ const path = paths.find(each => each === values.path) ?? fail(`Unknown path ${va
 let roles: ReturnType<typeof rolesFromArguments>;
 try {
 	roles = rolesFromArguments(values.model, values.role);
+} catch (error) {
+	fail(error instanceof Error ? error.message : String(error));
+}
+let cacheLifetimes: ReturnType<typeof cacheLifetimesFromArguments>;
+try {
+	cacheLifetimes = cacheLifetimesFromArguments(values['cache-lifetime'] ?? [], {
+		profile,
+		path,
+		...(roles ? { roles } : {}),
+	});
 } catch (error) {
 	fail(error instanceof Error ? error.message : String(error));
 }
@@ -147,6 +162,7 @@ writeFileSync(
 			path,
 			...(roles ? { roles } : {}),
 			...(efforts ? { efforts } : {}),
+			...(cacheLifetimes ? { cacheLifetimes } : {}),
 			runs,
 			judges: chosenJudges,
 			tasks: tasks.map(task => task.name),
@@ -172,6 +188,7 @@ for (const task of tasks) {
 			judges: chosenJudges,
 			...(pauseMinutes === undefined ? {} : { pauseMinutes }),
 			...(efforts ? { efforts } : {}),
+			...(cacheLifetimes ? { cacheLifetimes } : {}),
 		};
 		const result: EvalResult =
 			task.kind === 'task'
