@@ -601,16 +601,15 @@ describe("the router's scoring", () => {
 	it('sends the interview to its workflow when the catalog has it, and to none when it does not', async () => {
 		const mixed = catalogs['coding-and-interviews'] ?? [];
 		const judge: RouteDecider = {
-			judge: ({ routes }) =>
-				Promise.resolve({
-					routes: Object.fromEntries<number>([
-						...routes.map(({ name }): [string, number] => [
-							name,
-							name === 'interview-analysis' ? 0.9 : 0.02,
-						]),
-						['none', routes.some(({ name }) => name === 'interview-analysis') ? 0.02 : 0.9],
-					]),
-				}),
+			judge: ({ routes }) => {
+				const names = routes.map(({ name }) => name);
+				const winner = names.includes('interview-analysis') ? 'interview-analysis' : 'none';
+				const scores = [...names, 'none'].map((name): [string, number] => [
+					name,
+					name === winner ? 1 : 0,
+				]);
+				return Promise.resolve({ routes: Object.fromEntries<number>(scores) });
+			},
 		};
 
 		expect(
