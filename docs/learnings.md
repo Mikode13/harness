@@ -833,3 +833,42 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
   cost and quality where they were; the comparison's verdict was inconclusive.
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
+
+## The measurement of an hour-long cache (2026-12-16)
+
+The maintainer measured
+[an hour-long cache](decisions.md#an-agent-on-anthropic-can-keep-its-cache-for-an-hour) at
+`d18fc27`, three runs of each, without judges: `session` on the `anthropic` profile, with its
+six-minute pauses and with `--pause-minutes 0`, each with and without `--cache-lifetime 1h`; then
+`complex` on the default mix, with and without `--cache-lifetime reviewer=1h`. The results are in
+`evals/results/2026-12-16T01-22-40-512Z-anthropic-workflow` to
+`evals/results/2026-12-16T03-46-25-400Z-default-workflow`. Every run was accepted.
+
+### An hour pays across pauses longer than five minutes, and costs more without them
+
+- **What happened:** with six-minute pauses, an hour-long cache cost less than five minutes;
+  with no pauses, it cost more. With an hour, the pauses cost nothing.
+- **Evidence:**
+  - With the pauses, $0.555 to $0.487 per session (−12 %): what was written to the cache halved,
+    Opus about 76k to 38k tokens and Haiku about 126k to 59k, since the cache no longer expired in
+    each pause.
+  - With no pauses, $0.391 to $0.501 (+28 %): the same tokens written, about 39k on Opus, at twice
+    the input price instead of 1.25 times, about $0.12 more a session.
+  - With five minutes, the pauses added $0.164 a session; with an hour, $0.487 with them and
+    $0.501 without.
+  - In this task, an hour costs the same as five minutes once about two pauses of three last
+    longer than five minutes.
+- **What changed:** five minutes stays the default, and an hour is an option, which the
+  maintainer keeps for conversations whose pauses run long; see the decision.
+
+### A reviewer inside one run gains nothing from an hour
+
+- **What happened:** in `complex`, the reviewer's cache did not expire between its rounds with
+  five minutes, so an hour wrote as much and paid more for it.
+- **Evidence:** per reviewer round, from `evals:roles`, 11.7k tokens written with five minutes
+  and 12.1k with an hour, and 12.5k and 16.7k read: about $0.049 a round and $0.064 at the
+  hour-long write. The run with an hour cost $0.326 against $0.202, mostly because its runs
+  reviewed and executed one round more on average, 3.0 against 2.0, which the cache's lifetime
+  does not cause.
+- **What changed:** nothing in the harness: no role waits five minutes inside a run of these
+  tasks, so none is given an hour by default.
