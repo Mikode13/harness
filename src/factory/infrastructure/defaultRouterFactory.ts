@@ -47,7 +47,7 @@ export interface CreateDefaultRouterOptions {
 	logger?: ILogger;
 }
 
-/** The default routes' names, which a consumer's route may not take. */
+/** The default routes' names, which a consumer's route may not take, even with `coding: false`. */
 export const defaultRouteNames = { chat: 'chat', coding: 'coding' } as const;
 
 const chatDescription =
@@ -68,8 +68,8 @@ const chatInstructions = [
  * conversation, the first included, goes to the router it returns; see `createRouter`.
  *
  * @throws {InvalidAgentConfigError} for an unknown access or provider, a `workspace` with
- * `'agent-sdk'`, or a route of the consumer's that `createRouter` rejects, such as one named
- * `chat` or `coding`.
+ * `'agent-sdk'`, a route of the consumer's named `chat` or `coding`, whether or not that route is
+ * left out, or one that `createRouter` rejects.
  * @throws {UnrecoverableError} when a route cannot be set up, for example because
  * `OPENAI_API_KEY` or the Codex CLI binary is missing.
  */
@@ -97,6 +97,17 @@ export async function createDefaultRouter({
 	if (access === 'agent-sdk' && workspace !== undefined) {
 		throw new InvalidAgentConfigError(
 			'The Agent SDKs work in the current working directory: leave `workspace` out with access "agent-sdk"',
+		);
+	}
+	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
+	// when `coding: false` leaves that route out. Checked before any route is built.
+	const taken: string[] = Object.values(defaultRouteNames);
+	const reused = (Array.isArray(routes) ? (routes as unknown[]) : [])
+		.map(route => (route as { name?: unknown } | null)?.name)
+		.find((name): name is string => typeof name === 'string' && taken.includes(name));
+	if (reused !== undefined) {
+		throw new InvalidAgentConfigError(
+			`"${reused}" is the name of a default route; give the consumer's route another name`,
 		);
 	}
 

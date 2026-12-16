@@ -306,5 +306,14 @@ describe('createDefaultRouter', () => {
 				logger: logger(),
 			}),
 		).rejects.toThrow(InvalidAgentConfigError);
+		// The coding route left out keeps its name.
+		await expect(
+			createDefaultRouter({
+				workspace: { roots: [{ path: folder, access: 'write' }] },
+				coding: false,
+				routes: [{ name: 'coding', description: 'Another workflow.', agent }],
+				logger: logger(),
+			}),
+		).rejects.toThrow(/"coding" is the name of a default route/);
 	});
 });

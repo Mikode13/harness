@@ -460,8 +460,9 @@ const router = await createDefaultRouter({
 - `coding: false` leaves coding out: chat and the consumer's routes still run, and a request
   for a change runs no route.
 - `autoApprove` reaches only coding.
-- The consumer's routes come after the default ones and may not take their names. A close call
-  between routes goes to the one listed first, so the default routes win it.
+- The consumer's routes come after the default ones and may not take their names, even coding's
+  with `coding: false`. A close call between routes goes to the one listed first, so the default
+  routes win it.
 
 ### Validating factory options
 
