@@ -1,12 +1,13 @@
 name: AI Review
 
-# Caller of the reviewer actions in Mikode13/.github. Both actions run at the same reviewed
-# commit SHA; rolling back is moving both pins to the previous revision.
+# Caller of the reviewer actions in Mikode13/.github. The three actions run at the same reviewed
+# commit SHA; rolling back is restoring the previous caller with its pins.
 #
 # pull_request_target runs this file as it is on main, never as the pull request defines it,
 # and only a run from main can read the ai-review environment that holds the provider token.
-# The analysis job spends that token and can write nothing; the publication job writes the
-# review and the commit status and never sees the token.
+# Every review first marks AI Review / required pending on the head, so a status from an
+# earlier base never stands while a new review runs. The analysis job spends the token and can
+# write nothing; the pending and publication jobs write the commit status and never see it.
 on:
   # pull_request_target takes this file from main whatever the base, so reviewing pull requests
   # into an integration branch does not widen where the ai-review environment is readable.
@@ -19,19 +20,39 @@ on:
       - reopened
       - ready_for_review
       - synchronize
+      # A change of base branch changes the reviewed diff, so it starts a new review. Any other
+      # edit, of the title or the description, starts none.
+      - edited
 
 permissions: {}
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  # An edit that starts no review gets a group of its own, so it cancels no review in progress.
+  group: >-
+    ai-review-${{ github.event.pull_request.number }}-${{
+    github.event.action == 'edited' && !github.event.changes.base && github.run_id || 'review' }}
   cancel-in-progress: true
 
 jobs:
-  analyze:
-    name: Analyze
+  pending:
+    name: Mark pending
     if: >-
       github.event.pull_request.draft == false &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark the review pending
+        uses: Mikode13/.github/ai-review/pending@c58e9d554296fea19e0eb493f6bd0abb035c6813
+
+  analyze:
+    name: Analyze
+    needs: pending
+    # Keep the fork check on the job that receives the provider token.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     environment: ai-review
@@ -45,14 +66,16 @@ jobs:
     steps:
       - name: Analyze the pull request
         id: review
-        uses: Mikode13/.github/ai-review/analyze@aa9c6acfbc57297bf53966512b91ad9f677cea35
+        uses: Mikode13/.github/ai-review/analyze@c58e9d554296fea19e0eb493f6bd0abb035c6813
         with:
           provider_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
   publish:
     name: Publish
     needs: analyze
-    if: always() && github.event.pull_request.draft == false
+    if: >-
+      always() && github.event.pull_request.draft == false &&
+      (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -61,7 +84,7 @@ jobs:
       statuses: write
     steps:
       - name: Publish the result
-        uses: Mikode13/.github/ai-review/publish@aa9c6acfbc57297bf53966512b91ad9f677cea35
+        uses: Mikode13/.github/ai-review/publish@c58e9d554296fea19e0eb493f6bd0abb035c6813
         with:
           analyze_result: ${{ needs.analyze.result }}
           report: ${{ needs.analyze.outputs.report }}
