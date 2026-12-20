@@ -98,7 +98,8 @@ export interface RoutedConversation extends Agent {
 	 * request that continues an earlier one still brings its answer. If the settings are refused
 	 * or a route cannot be built, the earlier settings stay.
 	 *
-	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings.
+	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings, and for
+	 * a key that is not one of them, which would otherwise fall back to its default unnoticed.
 	 * @throws {RunInProgressError} while a run works.
 	 * @throws {UnrecoverableError} when a route cannot be set up.
 	 */
@@ -206,6 +207,13 @@ class DefaultRouter implements RoutedConversation {
 				'settings must be an object, such as { "provider": "openai" }',
 			);
 		}
+		// A misspelled setting would otherwise fall back to its default without a word.
+		const unknown = Object.keys(given).filter(key => !Object.hasOwn(executionSettingNames, key));
+		if (unknown.length > 0) {
+			throw new InvalidAgentConfigError(
+				`settings names a setting that does not exist: ${unknown.join(', ')}; expected ${Object.keys(executionSettingNames).join(', ')}`,
+			);
+		}
 		const next = checkSettings(
 			settings,
 			this.fixed.workspaceGiven ? this.fixed.workspace : undefined,
@@ -218,6 +226,16 @@ class DefaultRouter implements RoutedConversation {
 		if (built) this.defaults = built;
 	}
 }
+
+/**
+ * The settings `configure` takes, and so the only keys it accepts. A setting added to
+ * `ExecutionSettings` fails to compile here until it is listed.
+ */
+const executionSettingNames: Record<keyof ExecutionSettings, true> = {
+	access: true,
+	provider: true,
+	roles: true,
+};
 
 /** What stays the same for the life of the router. */
 interface FixedSettings {

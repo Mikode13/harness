@@ -303,6 +303,33 @@ describe('the execution settings of a routed conversation', () => {
 		expect(asked[1]?.earlier.map(({ request }) => request)).toEqual(['Remember the word heron.']);
 	});
 
+	it('goes on with the coding conversation after its roles change, and keeps chat as it was', async () => {
+		const calls = modelAPIs();
+		const { decider, to } = steered();
+		const chat = { provider: 'openai', model: 'gpt-6-astra', reasoningEffort: 'low' } as const;
+		const onClaude = { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'medium' } as const;
+		// Chat alone on OpenAI, so a client built for OpenAI after the change could only be chat's.
+		const roles = { chat, planner: onClaude, executor: onClaude };
+		const router = await createDefaultRouter({ roles, workspace: repository(), decider, logger });
+
+		await router.run('Hello.', { signal });
+		to('coding');
+		await router.run('Rename heron to crane.', { signal });
+		const openAIClients = vi.mocked(OpenAI).mock.calls.length;
+		await router.configure({ roles: { ...roles, planner: { ...onClaude, model: 'opus' } } });
+		await router.run('Now rename crane to stork.', { signal });
+
+		const planner = calls.filter(({ role }) => role === 'planner');
+		expect(planner.map(({ model }) => model)).toEqual([
+			expect.stringContaining('sonnet'),
+			expect.stringContaining('opus'),
+		]);
+		// The planner built on the new settings goes on from the conversation the earlier one had.
+		expect(planner[1]?.sent).toContain('Rename heron to crane.');
+		// Chat's settings did not change, so its agent was not built again.
+		expect(vi.mocked(OpenAI).mock.calls.length).toBe(openAIClients);
+	});
+
 	it('keeps the settings it had when the new ones are refused', async () => {
 		const calls = modelAPIs();
 		const { decider } = steered();
@@ -321,6 +348,10 @@ describe('the execution settings of a routed conversation', () => {
 			/leave `workspace` out/,
 		);
 		await expect(router.configure(null as never)).rejects.toThrow(InvalidAgentConfigError);
+		// A misspelled setting is refused rather than leaving `provider` at its default.
+		await expect(router.configure({ providor: 'openai' } as ExecutionSettings)).rejects.toThrow(
+			'settings names a setting that does not exist: providor; expected access, provider, roles',
+		);
 		await router.run('Hello.', { signal });
 
 		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic']);

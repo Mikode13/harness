@@ -484,8 +484,10 @@ await router.configure({ provider: 'openai' });
   in that one's session, whatever its provider. On the Agent SDKs, or from one access to the
   other, it starts afresh, and a request that continues an earlier one still brings its answer.
   A route whose settings do not change is kept as it is.
-- Settings it refuses, or a route it cannot build, leave the earlier settings in place.
-  `configure` while a run works, or a run while it builds, fails with `RunInProgressError`.
+- Settings it refuses, or a route it cannot build, leave the earlier settings in place. It
+  refuses a key other than these three, so a misspelled one does not leave its setting at the
+  default. `configure` while a run works, or a run while it builds, fails with
+  `RunInProgressError`.
 - A route that fails, for example on a provider that is unavailable, ends the run with its
   failure, and the router runs no other route and moves to no other provider or access in its
   place. Its request stays in the conversation, answered with what stopped it, so a request
