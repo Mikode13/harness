@@ -3818,12 +3818,17 @@ may run on. Automatic fallback to another provider is out of scope.
   means far more on the Agent SDKs, so what may run there is the consumer's call, not a saved
   preference's. The maintainer chose `accesses`, which answers that for every case, not only
   `autoApprove`'s.
+- **An access left out keeping the router's current one.** Not chosen by the maintainer: every
+  setting left out takes its default, `access` as well, so a saved preference names its access.
+  `configure` says so when the default is the access it refuses.
 
 **Consequences:**
 
 - `createOrchestrator` takes `roles`, as `createLLMOrchestrator` does.
 - A consumer that lets users switch access lists both in `accesses`, and decides then what
   `autoApprove` grants on each.
+- The settings a client saves for a router on `'agent-sdk'` name `access`: left out, it is
+  `'model-api'`.
 - The consumer's own routes run as it built them: the settings do not reach them.
 - On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
   continuation still brings its earlier answer in the prompt.

@@ -479,7 +479,8 @@ const router = await createDefaultRouter({
 
 `access`, `provider` and `roles` are the execution settings: what a user permits the routes to
 run on, as plain JSON a client can keep. `configure` replaces them between two runs, whole, a
-field left out taking its default, and the conversation goes on:
+field left out taking its default, `access` included, so the settings of a router that is not on
+`'model-api'` name their access; the conversation goes on:
 
 ```ts
 await router.configure({ provider: 'openai' });

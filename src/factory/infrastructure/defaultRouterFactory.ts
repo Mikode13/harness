@@ -104,7 +104,8 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 export interface RoutedConversation extends Agent {
 	/**
 	 * Replaces the execution settings whole, from the next run on: a field left out takes its
-	 * default. The conversation stays: the router's earlier requests, and, from the model API to
+	 * default, `access` included, so settings for a router that is not on `'model-api'` name
+	 * their access. The conversation stays: the router's earlier requests, and, from the model API to
 	 * the model API, the conversation of a default route whose settings change, which goes on in
 	 * the route built on the new ones. A route whose settings do not change is kept as it is. On
 	 * the Agent SDKs, or from one access to the other, a route that changes starts afresh, and a
@@ -235,8 +236,10 @@ class DefaultRouter implements RoutedConversation {
 			this.fixed.workspaceGiven ? this.fixed.workspace : undefined,
 		);
 		if (!this.fixed.accesses.includes(next.access)) {
+			// Left out, it takes its default like any setting: a saved preference names its access.
+			const leftOut = settings.access === undefined ? ', the default of an access left out,' : '';
 			throw new InvalidAgentConfigError(
-				`access "${next.access}" is not one this router may move to; its consumer allows: ${this.fixed.accesses.join(', ')}`,
+				`access "${next.access}"${leftOut} is not one this router may move to; its consumer allows: ${this.fixed.accesses.join(', ')}`,
 			);
 		}
 		let built: DefaultRoutes | undefined;

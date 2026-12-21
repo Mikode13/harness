@@ -405,6 +405,15 @@ describe('the execution settings of a routed conversation', () => {
 		await kept.run('Hello.', { signal });
 		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic']);
 
+		// Settings that leave the access out take its default, as every setting does.
+		const onSdk = await createDefaultRouter({ ...options, access: 'agent-sdk' });
+		await expect(onSdk.configure({ provider: 'openai' })).rejects.toThrow(
+			'access "model-api", the default of an access left out, is not one this router may move to; its consumer allows: agent-sdk',
+		);
+		await expect(
+			onSdk.configure({ access: 'agent-sdk', provider: 'openai' }),
+		).resolves.toBeUndefined();
+
 		const listed = await createDefaultRouter({ ...options, accesses: ['model-api', 'agent-sdk'] });
 		await expect(listed.configure({ access: 'agent-sdk' })).resolves.toBeUndefined();
 	});
