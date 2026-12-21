@@ -296,13 +296,11 @@ function routesOf({ chat, coding }: DefaultRoutes): Route[] {
 }
 
 /**
- * The settings, checked whole before any route is built.
+ * The accesses `configure` may choose: known ones, holding the router's own.
  *
- * @throws {InvalidAgentConfigError} for an unknown access or provider, a workspace with
- * `'agent-sdk'`, or roles that are not an object of known roles, each with a known provider, a
- * model and an effort, on `provider` when there is one.
+ * @throws {InvalidAgentConfigError} for a list that is empty or not a list, an unknown access,
+ * a list without `access`, or `'agent-sdk'` beside a workspace.
  */
-/** The accesses `configure` may choose: known ones, holding the router's own. */
 function checkAccesses(
 	accesses: readonly RouteAccess[],
 	access: RouteAccess,
@@ -338,6 +336,13 @@ function checkAccesses(
 	return [...new Set(accesses)];
 }
 
+/**
+ * The settings, checked whole before any route is built.
+ *
+ * @throws {InvalidAgentConfigError} for an unknown access or provider, a workspace with
+ * `'agent-sdk'`, or roles that are not an object of known roles, each with a known provider, a
+ * model and an effort, on `provider` when there is one.
+ */
 function checkSettings(
 	{ access = 'model-api', provider, roles = {} }: ExecutionSettings,
 	workspace: WorkspaceOptions | undefined,

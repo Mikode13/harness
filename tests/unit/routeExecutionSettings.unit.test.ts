@@ -357,6 +357,41 @@ describe('the execution settings of a routed conversation', () => {
 		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic']);
 	});
 
+	it('keeps the routes it had when a route on the new settings cannot be built', async () => {
+		const calls = modelAPIs();
+		const { decider } = steered();
+		const router = await createDefaultRouter({
+			provider: 'anthropic',
+			workspace: repository(),
+			coding: false,
+			decider,
+			logger,
+		});
+		await router.run('Remember the word heron.', { signal });
+
+		// The settings pass their check; Claude's model API refuses the model when chat is built.
+		const roles = { chat: { provider: 'anthropic', model: 'gpt-6-astra', reasoningEffort: 'low' } };
+		await expect(
+			router.configure({ provider: 'anthropic', roles } as ExecutionSettings),
+		).rejects.toThrow(InvalidAgentConfigError);
+		await router.run('Which word was it?', { signal });
+		// The earlier settings again: nothing to build, so chat is the route that ran before.
+		const claudeClients = vi.mocked(Anthropic).mock.calls.length;
+		await router.configure({ provider: 'anthropic' });
+		expect(vi.mocked(Anthropic).mock.calls.length).toBe(claudeClients);
+		await router.configure({ provider: 'openai' });
+		await router.run('Spell it.', { signal });
+
+		expect(calls.map(({ provider, model }) => [provider, model])).toEqual([
+			['anthropic', calls[0]?.model],
+			['anthropic', calls[0]?.model],
+			['openai', expect.any(String)],
+		]);
+		// The route built after the failure goes on from the earlier chat's conversation.
+		expect(calls[2]?.sent).toContain('Remember the word heron.');
+		expect(calls[2]?.sent).toContain('Which word was it?');
+	});
+
 	it('moves to another access only when its consumer lists it', async () => {
 		const calls = modelAPIs();
 		const { decider } = steered();
