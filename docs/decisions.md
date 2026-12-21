@@ -3780,3 +3780,62 @@ tasks.
 - The explorers, the committer and the summary of what was undone keep five minutes.
 - A client that serves conversations with long pauses passes `'1h'` to the roles that carry the
   conversation between turns. Whether the CLI or the API does so by default is theirs to decide.
+
+## A routed conversation runs on the execution settings its consumer passes
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createDefaultRouter` takes the execution settings, `access`, `provider`,
+`providers` and `roles`, as plain JSON, and returns a `RoutedConversation` whose `configure` replaces them
+between runs. `roles` sets the provider, model and effort of `chat`, `planner`, `executor` and
+`reviewer`; `provider` keeps every default route on one provider and refuses a role on the
+other; `providers` lists the providers the routes may run on, and refuses a `provider` or a role
+on one it does not list. The decider stays a separate option: Jev, by default, is sent every request whatever the
+settings say. A default route whose settings change is built anew, carrying its model-API
+conversation over by its snapshot, and the router keeps its exchanges. A route that fails ends
+the run with its failure; the router keeps the request, answered with what stopped it, and runs
+no other route, provider or access in its place. The consumer lists, in `accesses`, the
+accesses `configure` may choose; by default only the one the router is created on.
+
+**Context:** [#200](https://github.com/Mikode13/harness/issues/200), part of
+[#198](https://github.com/Mikode13/harness/issues/198): the router decides what work a request
+calls for, and the consumer, the API from a user's saved preferences
+([harness-api#32](https://github.com/Mikode13/harness-api/issues/32)), supplies what that work
+may run on. Automatic fallback to another provider is out of scope.
+
+**Alternatives considered:**
+
+- **A new router for each change of settings.** Not chosen: the router's exchanges live in its
+  memory, so the conversation would end with the settings. Restoring a router across processes
+  is [harness-api#31](https://github.com/Mikode13/harness-api/issues/31).
+- **Settings per run, in `RunOptions`.** Not chosen: `RunOptions` is every agent's, and a route
+  built on other settings needs building, which a run's options cannot do.
+- **Dropping a failed request from the conversation, as before.** Not chosen: a user who changes
+  provider after a failure and says "go on" would continue no job.
+- **No list of permitted providers apart from `provider`.** Proposed because, with two
+  providers, one provider or none says the same. Not chosen: the maintainer accepted the list,
+  which a user's saved preferences can state as such and which still holds with a third
+  provider.
+- **Any access from the settings, with `autoApprove` documented as a bypass on the Agent SDKs,
+  or refusing only the move to `'agent-sdk'` with `autoApprove`.** Not chosen: `autoApprove`
+  means far more on the Agent SDKs, so what may run there is the consumer's call, not a saved
+  preference's. The maintainer chose `accesses`, which answers that for every case, not only
+  `autoApprove`'s.
+- **An access left out keeping the router's current one.** Not chosen by the maintainer: every
+  setting left out takes its default, `access` as well, so a saved preference names its access.
+  `configure` says so when the default is the access it refuses.
+
+**Consequences:**
+
+- `createOrchestrator` takes `roles`, as `createLLMOrchestrator` does.
+- A consumer that lets users switch access lists both in `accesses`, and decides then what
+  `autoApprove` grants on each.
+- The settings a client saves for a router on `'agent-sdk'` name `access`: left out, it is
+  `'model-api'`.
+- The consumer's own routes run as it built them: the settings do not reach them.
+- On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
+  continuation still brings its earlier answer in the prompt. The maintainer accepted this for
+  now; carrying an Agent SDK session over is work for after the MVP,
+  [#212](https://github.com/Mikode13/harness/issues/212).
+- A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
+  failure's message and cause.

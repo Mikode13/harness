@@ -31,6 +31,11 @@ export interface CreateOrchestratorOptions {
 	 * default OpenAI plans and executes, and Anthropic reviews.
 	 */
 	provider?: AgentProvider;
+	/**
+	 * The provider, model and reasoning effort of each role it names, over the ones `provider`
+	 * chooses, as `CreateLLMOrchestratorOptions.roles`, with the models of `createAgent`.
+	 */
+	roles?: Partial<Record<'planner' | 'executor' | 'reviewer', RoleModel>>;
 	/** Maps to each provider's permission-bypass mode. Defaults to `false`. */
 	autoApprove?: boolean;
 	/**
