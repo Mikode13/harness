@@ -291,7 +291,8 @@ every conversation starts from, `chat` and `coding`, on the model APIs or on the
 the consumer's execution settings, and hands them with the consumer's to the same `RouterAgent`.
 Its `configure` rebuilds the default routes whose settings change, carrying a model-API route's
 conversation over by its snapshot, and swaps them in through `RouterAgent.replaceRoutes`, which
-keeps the router's exchanges and takes the router's one-run lock while it builds.
+keeps the router's exchanges and takes the router's one-run lock while it builds. It moves the
+routes only to an access the consumer listed in `accesses`, fixed with the router.
 
 ### `src/recovery/`
 

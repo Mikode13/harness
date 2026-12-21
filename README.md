@@ -464,7 +464,13 @@ const router = await createDefaultRouter({
   `reviewer`, each it names, with the models of `createLLMAgent` on the model API and of
   `createAgent` on the Agent SDK. With `provider`, a role on the other provider is refused, so
   `provider` keeps every default route on one provider.
-- `autoApprove` reaches only coding.
+- `autoApprove` reaches only coding. On the model API it approves the edits the workspace
+  already allows and runs no command; on the Agent SDKs it is their permission bypass, Codex's
+  `danger-full-access` and Claude's `bypassPermissions`.
+- `accesses` lists the accesses `configure` may move the routes to, and holds the router's own.
+  It is the consumer's decision, not a setting: by default the router stays on the access it is
+  created on, so a user's saved settings cannot move an `autoApprove` router onto the Agent
+  SDKs' bypass. A router given a `workspace` cannot list `'agent-sdk'`.
 - The consumer's routes come after the default ones and may not take their names, even coding's
   with `coding: false`. A close call between routes goes to the one listed first, so the default
   routes win it.
@@ -486,7 +492,7 @@ await router.configure({ provider: 'openai' });
   A route whose settings do not change is kept as it is.
 - Settings it refuses, or a route it cannot build, leave the earlier settings in place. It
   refuses a key other than these three, so a misspelled one does not leave its setting at the
-  default. `configure` while a run works, or a run while it builds, fails with
+  default, and an `access` that `accesses` does not list. `configure` while a run works, or a run while it builds, fails with
   `RunInProgressError`.
 - A route that fails, for example on a provider that is unavailable, ends the run with its
   failure, and the router runs no other route and moves to no other provider or access in its

@@ -3793,7 +3793,8 @@ other. The decider stays a separate option: Jev, by default, is sent every reque
 settings say. A default route whose settings change is built anew, carrying its model-API
 conversation over by its snapshot, and the router keeps its exchanges. A route that fails ends
 the run with its failure; the router keeps the request, answered with what stopped it, and runs
-no other route, provider or access in its place.
+no other route, provider or access in its place. The consumer lists, in `accesses`, the
+accesses `configure` may choose; by default only the one the router is created on.
 
 **Context:** [#200](https://github.com/Mikode13/harness/issues/200), part of
 [#198](https://github.com/Mikode13/harness/issues/198): the router decides what work a request
@@ -3812,10 +3813,17 @@ may run on. Automatic fallback to another provider is out of scope.
   provider after a failure and says "go on" would continue no job.
 - **A list of permitted providers apart from `provider`.** Not built: with two providers, one
   provider or none says the same.
+- **Any access from the settings, with `autoApprove` documented as a bypass on the Agent SDKs,
+  or refusing only the move to `'agent-sdk'` with `autoApprove`.** Not chosen: `autoApprove`
+  means far more on the Agent SDKs, so what may run there is the consumer's call, not a saved
+  preference's. The maintainer chose `accesses`, which answers that for every case, not only
+  `autoApprove`'s.
 
 **Consequences:**
 
 - `createOrchestrator` takes `roles`, as `createLLMOrchestrator` does.
+- A consumer that lets users switch access lists both in `accesses`, and decides then what
+  `autoApprove` grants on each.
 - The consumer's own routes run as it built them: the settings do not reach them.
 - On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
   continuation still brings its earlier answer in the prompt.

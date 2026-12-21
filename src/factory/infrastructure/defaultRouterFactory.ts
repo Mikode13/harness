@@ -73,8 +73,21 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	 * routes goes to the one listed first, so the default routes win it.
 	 */
 	routes?: Route[];
-	/** Reaches only the coding route; chat changes nothing. Defaults to `false`. */
+	/**
+	 * Reaches only the coding route; chat changes nothing. Defaults to `false`. On the model API
+	 * it approves the edits the workspace already allows, and runs no command; on the Agent SDKs
+	 * it is their permission bypass, Codex's `danger-full-access` and Claude's
+	 * `bypassPermissions`, in the current working directory.
+	 */
 	autoApprove?: boolean;
+	/**
+	 * The accesses `configure` may move the routes to, the consumer's decision rather than the
+	 * settings': `autoApprove` grants far more on the Agent SDKs than on the model API, so the
+	 * settings a user saved do not choose an access the consumer did not list. Defaults to the
+	 * access the router is created on alone. It must hold that access, and it cannot list
+	 * `'agent-sdk'` beside a `workspace`, which the Agent SDKs do not take.
+	 */
+	accesses?: readonly RouteAccess[];
 	/**
 	 * Where each request goes to be routed, apart from the settings of the routes: see
 	 * `CreateRouterOptions.decider`. Defaults to Jev, on TypeSafe, which is sent every request
@@ -98,8 +111,9 @@ export interface RoutedConversation extends Agent {
 	 * request that continues an earlier one still brings its answer. If the settings are refused
 	 * or a route cannot be built, the earlier settings stay.
 	 *
-	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings, and for
-	 * a key that is not one of them, which would otherwise fall back to its default unnoticed.
+	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings, for an
+	 * access `accesses` does not list, and for a key that is not one of the settings, which would
+	 * otherwise fall back to its default unnoticed.
 	 * @throws {RunInProgressError} while a run works.
 	 * @throws {UnrecoverableError} when a route cannot be set up.
 	 */
@@ -146,6 +160,7 @@ export async function createDefaultRouter(
 		logger = new Logger(),
 	} = options;
 	const settings = checkSettings(options, workspace);
+	const accesses = checkAccesses(options.accesses ?? [settings.access], settings.access, workspace);
 	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
 	// when `coding: false` leaves that route out. Checked before any route is built.
 	const taken: string[] = Object.values(defaultRouteNames);
@@ -163,6 +178,7 @@ export async function createDefaultRouter(
 		workspaceGiven: workspace !== undefined,
 		coding,
 		autoApprove,
+		accesses,
 		logger,
 	};
 	const defaults = await defaultRoutes(settings, fixed, undefined);
@@ -218,6 +234,11 @@ class DefaultRouter implements RoutedConversation {
 			settings,
 			this.fixed.workspaceGiven ? this.fixed.workspace : undefined,
 		);
+		if (!this.fixed.accesses.includes(next.access)) {
+			throw new InvalidAgentConfigError(
+				`access "${next.access}" is not one this router may move to; its consumer allows: ${this.fixed.accesses.join(', ')}`,
+			);
+		}
 		let built: DefaultRoutes | undefined;
 		await this.router.replaceRoutes(async () => {
 			built = await defaultRoutes(next, this.fixed, this.defaults);
@@ -244,6 +265,8 @@ interface FixedSettings {
 	workspaceGiven: boolean;
 	coding: boolean;
 	autoApprove: boolean;
+	/** The accesses `configure` may choose, which the consumer listed. */
+	accesses: readonly RouteAccess[];
 	logger: ILogger;
 }
 
@@ -279,6 +302,42 @@ function routesOf({ chat, coding }: DefaultRoutes): Route[] {
  * `'agent-sdk'`, or roles that are not an object of known roles, each with a known provider, a
  * model and an effort, on `provider` when there is one.
  */
+/** The accesses `configure` may choose: known ones, holding the router's own. */
+function checkAccesses(
+	accesses: readonly RouteAccess[],
+	access: RouteAccess,
+	workspace: WorkspaceOptions | undefined,
+): readonly RouteAccess[] {
+	// Reachable from untyped input.
+	const given: unknown = accesses;
+	if (!Array.isArray(given) || given.length === 0) {
+		throw new InvalidAgentConfigError(
+			`accesses must list the accesses configure may choose, such as ["${access}"]`,
+		);
+	}
+	const entries = given as unknown[];
+	// `findIndex`, not `find`: an entry can itself be `undefined`.
+	const unknown = entries.findIndex(
+		entry => typeof entry !== 'string' || !isOneOf(routeAccesses, entry),
+	);
+	if (unknown !== -1) {
+		throw new InvalidAgentConfigError(
+			`accesses lists ${JSON.stringify(entries[unknown])}, which is not a route access; expected ${routeAccesses.join(', ')}`,
+		);
+	}
+	if (!accesses.includes(access)) {
+		throw new InvalidAgentConfigError(
+			`accesses must hold "${access}", the access the router is created on`,
+		);
+	}
+	if (workspace !== undefined && accesses.includes('agent-sdk')) {
+		throw new InvalidAgentConfigError(
+			'The Agent SDKs work in the current working directory: a router given a `workspace` cannot list "agent-sdk" in `accesses`',
+		);
+	}
+	return [...new Set(accesses)];
+}
+
 function checkSettings(
 	{ access = 'model-api', provider, roles = {} }: ExecutionSettings,
 	workspace: WorkspaceOptions | undefined,

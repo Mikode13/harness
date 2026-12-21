@@ -357,6 +357,43 @@ describe('the execution settings of a routed conversation', () => {
 		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic']);
 	});
 
+	it('moves to another access only when its consumer lists it', async () => {
+		const calls = modelAPIs();
+		const { decider } = steered();
+		// No workspace, so the Agent SDKs could take the routes; autoApprove is their bypass there.
+		const options = { autoApprove: true, coding: false, decider, logger };
+		const kept = await createDefaultRouter(options);
+
+		await expect(kept.configure({ access: 'agent-sdk' })).rejects.toThrow(
+			'access "agent-sdk" is not one this router may move to; its consumer allows: model-api',
+		);
+		await kept.run('Hello.', { signal });
+		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic']);
+
+		const listed = await createDefaultRouter({ ...options, accesses: ['model-api', 'agent-sdk'] });
+		await expect(listed.configure({ access: 'agent-sdk' })).resolves.toBeUndefined();
+	});
+
+	it.each<[string, Record<string, unknown>, string | RegExp]>([
+		['no access', { accesses: [] }, 'accesses must list the accesses configure may choose'],
+		['an unknown access', { accesses: ['model-api', 'cloud'] }, /accesses lists "cloud"/],
+		[
+			'a list without its own access',
+			{ accesses: ['agent-sdk'] },
+			'accesses must hold "model-api", the access the router is created on',
+		],
+		[
+			'the Agent SDKs beside a workspace',
+			{ accesses: ['model-api', 'agent-sdk'], workspace: { roots: [] } },
+			/cannot list "agent-sdk" in `accesses`/,
+		],
+	])('refuses %s in accesses', async (_, options, message) => {
+		modelAPIs();
+		const { decider } = steered();
+
+		await expect(createDefaultRouter({ ...options, decider, logger })).rejects.toThrow(message);
+	});
+
 	it('refuses to change the settings while a run works', async () => {
 		modelAPIs();
 		let release: () => void = () => undefined;
