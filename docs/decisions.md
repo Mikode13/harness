@@ -3835,6 +3835,7 @@ may run on. Automatic fallback to another provider is out of scope.
 - The consumer's own routes run as it built them: the settings do not reach them.
 - On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
   continuation still brings its earlier answer in the prompt. The maintainer accepted this for
-  now; carrying an Agent SDK session over is work for after the MVP.
+  now; carrying an Agent SDK session over is work for after the MVP,
+  [#212](https://github.com/Mikode13/harness/issues/212).
 - A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
   failure's message and cause.
