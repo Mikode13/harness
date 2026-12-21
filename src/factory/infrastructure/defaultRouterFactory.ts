@@ -49,6 +49,12 @@ export interface ExecutionSettings {
 	 */
 	provider?: AgentProvider;
 	/**
+	 * The providers the default routes may run on, every one by default. A role of `roles` or a
+	 * `provider` it does not list is refused, and with one provider listed every default route
+	 * runs on it, as `provider` would. It says nothing about the decider, as `provider` does not.
+	 */
+	providers?: readonly AgentProvider[];
+	/**
 	 * The provider, model and reasoning effort of each role it names: `chat`, and coding's
 	 * `planner`, `executor` and `reviewer`, with the models of `createLLMAgent` on the model API
 	 * and of `createAgent` on the Agent SDK. A role left out runs as `provider` chooses. A coding
@@ -91,7 +97,7 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	/**
 	 * Where each request goes to be routed, apart from the settings of the routes: see
 	 * `CreateRouterOptions.decider`. Defaults to Jev, on TypeSafe, which is sent every request
-	 * whatever `provider` and `roles` say.
+	 * whatever `provider`, `providers` and `roles` say.
 	 */
 	decider?: RouteDecider;
 	logger?: ILogger;
@@ -258,6 +264,7 @@ class DefaultRouter implements RoutedConversation {
 const executionSettingNames: Record<keyof ExecutionSettings, true> = {
 	access: true,
 	provider: true,
+	providers: true,
 	roles: true,
 };
 
@@ -340,14 +347,45 @@ function checkAccesses(
 }
 
 /**
+ * The providers the default routes may run on: known ones, at least one.
+ *
+ * @throws {InvalidAgentConfigError} for a list that is empty or not a list, or an unknown
+ * provider.
+ */
+function checkProviders(providers: readonly AgentProvider[]): readonly AgentProvider[] {
+	// Reachable from untyped input.
+	const given: unknown = providers;
+	if (!Array.isArray(given) || given.length === 0) {
+		throw new InvalidAgentConfigError(
+			'providers must list the providers the routes may run on, such as ["openai"]',
+		);
+	}
+	const entries = given as unknown[];
+	// `findIndex`, not `find`: an entry can itself be `undefined`.
+	const unknown = entries.findIndex(entry => typeof entry !== 'string' || !isAgentProvider(entry));
+	if (unknown !== -1) {
+		throw new InvalidAgentConfigError(
+			`providers lists ${JSON.stringify(entries[unknown])}, which is not an agent provider; expected ${agentProviders.join(', ')}`,
+		);
+	}
+	return [...new Set(providers)];
+}
+
+/**
  * The settings, checked whole before any route is built.
  *
- * @throws {InvalidAgentConfigError} for an unknown access or provider, a workspace with
- * `'agent-sdk'`, or roles that are not an object of known roles, each with a known provider, a
- * model and an effort, on `provider` when there is one.
+ * @throws {InvalidAgentConfigError} for an unknown access or provider, a `provider` or a role
+ * on a provider `providers` does not list, a workspace with `'agent-sdk'`, or roles that are not
+ * an object of known roles, each with a known provider, a model and an effort, on `provider`
+ * when there is one.
  */
 function checkSettings(
-	{ access = 'model-api', provider, roles = {} }: ExecutionSettings,
+	{
+		access = 'model-api',
+		provider: only,
+		providers = agentProviders,
+		roles = {},
+	}: ExecutionSettings,
 	workspace: WorkspaceOptions | undefined,
 ): CheckedSettings {
 	if (!isOneOf(routeAccesses, access)) {
@@ -355,11 +393,19 @@ function checkSettings(
 			`"${String(access)}" is not a route access; expected one of: ${routeAccesses.join(', ')}`,
 		);
 	}
-	if (provider !== undefined && !isAgentProvider(provider)) {
+	if (only !== undefined && !isAgentProvider(only)) {
 		throw new InvalidAgentConfigError(
-			`"${String(provider)}" is not an agent provider; expected one of: ${agentProviders.join(', ')}`,
+			`"${String(only)}" is not an agent provider; expected one of: ${agentProviders.join(', ')}`,
 		);
 	}
+	const permitted = checkProviders(providers);
+	if (only !== undefined && !permitted.includes(only)) {
+		throw new InvalidAgentConfigError(
+			`provider "${only}" is not one providers lists: ${permitted.join(', ')}`,
+		);
+	}
+	// One provider listed keeps every default route on it, as `provider` does.
+	const provider = only ?? (permitted.length === 1 ? permitted[0] : undefined);
 	if (access === 'agent-sdk' && workspace !== undefined) {
 		throw new InvalidAgentConfigError(
 			'The Agent SDKs work in the current working directory: leave `workspace` out with access "agent-sdk"',
@@ -394,6 +440,11 @@ function checkSettings(
 		) {
 			throw new InvalidAgentConfigError(
 				`roles.${role} needs a provider, anthropic or openai, a model and a reasoningEffort, such as ${example}`,
+			);
+		}
+		if (!permitted.includes(roleProvider)) {
+			throw new InvalidAgentConfigError(
+				`roles.${role} runs on ${roleProvider}, which providers does not list: ${permitted.join(', ')}`,
 			);
 		}
 		if (provider !== undefined && roleProvider !== provider) {

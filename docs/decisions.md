@@ -3785,11 +3785,12 @@ tasks.
 
 tags: #mikode-harness #routing #api-design
 
-**Decision:** `createDefaultRouter` takes the execution settings, `access`, `provider` and
-`roles`, as plain JSON, and returns a `RoutedConversation` whose `configure` replaces them
+**Decision:** `createDefaultRouter` takes the execution settings, `access`, `provider`,
+`providers` and `roles`, as plain JSON, and returns a `RoutedConversation` whose `configure` replaces them
 between runs. `roles` sets the provider, model and effort of `chat`, `planner`, `executor` and
 `reviewer`; `provider` keeps every default route on one provider and refuses a role on the
-other. The decider stays a separate option: Jev, by default, is sent every request whatever the
+other; `providers` lists the providers the routes may run on, and refuses a `provider` or a role
+on one it does not list. The decider stays a separate option: Jev, by default, is sent every request whatever the
 settings say. A default route whose settings change is built anew, carrying its model-API
 conversation over by its snapshot, and the router keeps its exchanges. A route that fails ends
 the run with its failure; the router keeps the request, answered with what stopped it, and runs
@@ -3811,8 +3812,10 @@ may run on. Automatic fallback to another provider is out of scope.
   built on other settings needs building, which a run's options cannot do.
 - **Dropping a failed request from the conversation, as before.** Not chosen: a user who changes
   provider after a failure and says "go on" would continue no job.
-- **A list of permitted providers apart from `provider`.** Not built: with two providers, one
-  provider or none says the same.
+- **No list of permitted providers apart from `provider`.** Proposed because, with two
+  providers, one provider or none says the same. Not chosen: the maintainer accepted the list,
+  which a user's saved preferences can state as such and which still holds with a third
+  provider.
 - **Any access from the settings, with `autoApprove` documented as a bypass on the Agent SDKs,
   or refusing only the move to `'agent-sdk'` with `autoApprove`.** Not chosen: `autoApprove`
   means far more on the Agent SDKs, so what may run there is the consumer's call, not a saved
@@ -3831,6 +3834,7 @@ may run on. Automatic fallback to another provider is out of scope.
   `'model-api'`.
 - The consumer's own routes run as it built them: the settings do not reach them.
 - On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
-  continuation still brings its earlier answer in the prompt.
+  continuation still brings its earlier answer in the prompt. The maintainer accepted this for
+  now; carrying an Agent SDK session over is work for after the MVP.
 - A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
   failure's message and cause.

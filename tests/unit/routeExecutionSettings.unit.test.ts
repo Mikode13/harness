@@ -194,6 +194,16 @@ describe('the execution settings of a routed conversation', () => {
 			{ provider: 'anthropic' },
 			{ chat: 'anthropic', planner: 'anthropic', executor: 'anthropic', reviewer: 'anthropic' },
 		],
+		[
+			'the one provider providers lists',
+			{ providers: ['openai'] },
+			{ chat: 'openai', planner: 'openai', executor: 'openai', reviewer: 'openai' },
+		],
+		[
+			'both providers providers lists',
+			{ providers: ['anthropic', 'openai'] },
+			{ chat: 'anthropic', planner: 'openai', executor: 'openai', reviewer: 'anthropic' },
+		],
 	])('runs the same catalog on %s', async (_, settings, expected) => {
 		const calls = modelAPIs();
 		const { decider, to } = steered();
@@ -260,6 +270,30 @@ describe('the execution settings of a routed conversation', () => {
 				logger,
 			} as never),
 		).rejects.toThrow(InvalidAgentConfigError);
+	});
+
+	it.each<[string, Record<string, unknown>, string | RegExp]>([
+		['no provider', { providers: [] }, 'providers must list the providers the routes may run on'],
+		['an unknown provider', { providers: ['openai', 'cohere'] }, /providers lists "cohere"/],
+		[
+			'a provider it does not list',
+			{ provider: 'anthropic', providers: ['openai'] },
+			'provider "anthropic" is not one providers lists: openai',
+		],
+		[
+			'a role on a provider it does not list',
+			{
+				providers: ['openai'],
+				roles: { reviewer: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' } },
+			},
+			'roles.reviewer runs on anthropic, which providers does not list: openai',
+		],
+	])('refuses %s with providers', async (_, settings, message) => {
+		modelAPIs();
+
+		await expect(
+			createDefaultRouter({ ...settings, workspace: repository(), logger }),
+		).rejects.toThrow(message);
 	});
 
 	it('asks the decider for every request, whatever provider the routes keep to', async () => {
@@ -350,7 +384,7 @@ describe('the execution settings of a routed conversation', () => {
 		await expect(router.configure(null as never)).rejects.toThrow(InvalidAgentConfigError);
 		// A misspelled setting is refused rather than leaving `provider` at its default.
 		await expect(router.configure({ providor: 'openai' } as ExecutionSettings)).rejects.toThrow(
-			'settings names a setting that does not exist: providor; expected access, provider, roles',
+			'settings names a setting that does not exist: providor; expected access, provider, providers, roles',
 		);
 		await router.run('Hello.', { signal });
 

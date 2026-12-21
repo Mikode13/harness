@@ -458,6 +458,9 @@ const router = await createDefaultRouter({
   is a read-only `createAgent` and coding a `createOrchestrator`. It takes no `workspace`.
 - `provider` runs every default route on one provider. By default chat runs on Anthropic, and
   coding on the orchestrator's default mix.
+- `providers` lists the providers the default routes may run on, both by default. A `provider`
+  or a role on one it does not list is refused, and with one listed every default route runs
+  on it, as `provider` would.
 - `coding: false` leaves coding out: chat and the consumer's routes still run, and a request
   for a change runs no route.
 - `roles` sets the provider, model and reasoning effort of `chat`, `planner`, `executor` and
@@ -475,9 +478,9 @@ const router = await createDefaultRouter({
   with `coding: false`. A close call between routes goes to the one listed first, so the default
   routes win it.
 - `decider` is where each request goes to be routed, set apart from the routes' settings: Jev,
-  by default, is sent every request whatever `provider` and `roles` say.
+  by default, is sent every request whatever `provider`, `providers` and `roles` say.
 
-`access`, `provider` and `roles` are the execution settings: what a user permits the routes to
+`access`, `provider`, `providers` and `roles` are the execution settings: what a user permits the routes to
 run on, as plain JSON a client can keep. `configure` replaces them between two runs, whole, a
 field left out taking its default, `access` included, so the settings of a router that is not on
 `'model-api'` name their access; the conversation goes on:
@@ -492,7 +495,7 @@ await router.configure({ provider: 'openai' });
   other, it starts afresh, and a request that continues an earlier one still brings its answer.
   A route whose settings do not change is kept as it is.
 - Settings it refuses, or a route it cannot build, leave the earlier settings in place. It
-  refuses a key other than these three, so a misspelled one does not leave its setting at the
+  refuses a key other than these four, so a misspelled one does not leave its setting at the
   default, and an `access` that `accesses` does not list. `configure` while a run works, or a run while it builds, fails with
   `RunInProgressError`.
 - A route that fails, for example on a provider that is unavailable, ends the run with its
