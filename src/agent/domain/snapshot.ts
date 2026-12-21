@@ -1,6 +1,7 @@
 import { UnrecoverableError } from '#src/shared/domain/errors';
 import type { Session } from '#src/shared/domain/session';
 import type { Agent } from './agent.ts';
+import { RunInProgressError } from './oneRunAtATime.ts';
 
 /** The `format` of a `ConversationSnapshot`. */
 export const conversationFormat = 'mikode-harness/conversation';
@@ -141,4 +142,15 @@ export class UnsupportedSnapshotVersionError extends InvalidSnapshotError {
 		this.name = 'UnsupportedSnapshotVersionError';
 		this.version = options.version;
 	}
+}
+
+/** Why a snapshot is not taken while a run works on the agent. */
+export function snapshotInRun(): RunInProgressError {
+	return new RunInProgressError(
+		'The agent has a run in progress, so its snapshot cannot be taken',
+		{
+			cause:
+				'A run is recorded only once it ends, so a snapshot is taken between runs. Take it once run() settles.',
+		},
+	);
 }

@@ -157,6 +157,7 @@ export {
 	type RouteQuestion,
 	type RoutedExchange,
 } from './routing/domain/router.ts';
+export type { RoutingAgent, RoutingSnapshot } from './routing/domain/routingSnapshot.ts';
 export {
 	defineWorkflowStages,
 	type CreateWorkflowOptions,

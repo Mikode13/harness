@@ -283,7 +283,8 @@ the next stage.
 the port that judges a request against the routes, returning `RouteJudgement`, a probability for
 each route and for `none`, and, with earlier exchanges, for each one the request continues;
 `RouterAgent` (internal), which runs the route the judgement makes likeliest, or none, and keeps
-the requests it routed with their answers; and `decide`, the policy it applies, which the evals
+the requests it routed with their answers; `RoutingSnapshot`, that conversation as plain JSON,
+which a `RoutingAgent`, what `createRouter` returns, gives between runs; and `decide`, the policy it applies, which the evals
 run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
 questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
 `RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
@@ -464,7 +465,7 @@ why it is the only place that knows every provider.
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
 `createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions`, `createDefaultRouter` with its
 `CreateDefaultRouterOptions`, `ExecutionSettings` and `RoutedConversation`, `defaultRouteNames`, `defaultRouteRoles`,
-`DefaultRouteRole` and `DefaultRouteRoles`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, the `Route`,
+`DefaultRouteRole` and `DefaultRouteRoles`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, `RoutingAgent` and `RoutingSnapshot`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
@@ -688,6 +689,17 @@ one job neither grows the prompt nor hides the job. A decider's failure ends the
 throws unclassified is an `UnrecoverableError`. A route's classified failure ends the run as it
 is, and the router keeps the request, answered with the failure's message and cause, so the
 next request can continue it; a cancelled run is not kept. No other route runs in its place.
+
+**Saving and restoring a routing context.** `RouterAgent.snapshot()`, refused with
+`RunInProgressError` while a run works or its routes are being replaced, gives a `RoutingSnapshot`:
+`format` `mikode-harness/routing`, `version` 1, the router's own `Session`, and `exchanges`, the
+latest eight requests it routed, each with its answer, its route and, for a continuation, the
+request its job started with (`job`). `RecordingRoutingAgent` (internal) still offers it outside the
+record. `createRouter` and `createDefaultRouter` with `restore` call `readRoutingSnapshot` before they
+build anything, and the `RouterAgent` starts with those exchanges and that session. It names no route of the new
+router's: an exchange's `route` is history, and `decide` chooses only among the routes given. The
+readers of the three snapshot formats share `snapshotReading.ts`: the format, then the version, then
+the content as JSON gives it back. The default routes' own conversations are not in it.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`
 rounds of planner → executor → reviewer; `createLLMOrchestrator`'s phased turn follows. The
@@ -1126,7 +1138,8 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
   exact, but each agent can see the others' unfinished work, and a long command holds the
   others' writes until it ends.
 - **The seam has no memory.** The router of `createRouter` chooses among the routes its consumer
-  gives it, and keeps the requests it routed only in memory. MCP, long-term memory, graph execution and
+  gives it, and keeps the requests it routed only in memory, unless the consumer takes a snapshot
+  of them and restores it. MCP, long-term memory, graph execution and
   file-based agent registries are deliberately absent; each waits for a real consumer.
   `LLMAgent`'s `Conversation` lives as long as the agent, unless the consumer takes a snapshot
   of it and restores it; where a snapshot is stored is the consumer's. `createLLMOrchestrator`'s

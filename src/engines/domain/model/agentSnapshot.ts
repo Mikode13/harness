@@ -17,17 +17,6 @@ export interface RestoredConversation {
 	context?: { tokens: number; source?: string };
 }
 
-/** Why a snapshot is not taken while a run works on the agent. */
-export function snapshotInRun(): RunInProgressError {
-	return new RunInProgressError(
-		'The agent has a run in progress, so its snapshot cannot be taken',
-		{
-			cause:
-				'A run is recorded only once it ends, so a snapshot is taken between runs. Take it once run() settles.',
-		},
-	);
-}
-
 /**
  * The runs an agent's turns were recorded in that had not ended then. Until a run ends, a turn it
  * recorded may still learn the history run it belongs to, on the run's first write, or lose it,
