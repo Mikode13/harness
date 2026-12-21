@@ -12,8 +12,19 @@ import { isOneOf } from '#src/shared/domain/isOneOf';
 import type { ILogger } from '#src/shared/domain/logger';
 import { Logger } from '#src/shared/infrastructure/logger';
 import type { WorkspaceOptions } from '#src/tools/infrastructure/fileTools';
-import { createAgent, createOrchestrator, isAgentProvider } from './agentFactory.ts';
-import { createFileTools, createLLMAgent, createLLMOrchestrator } from './agentLLMFactory.ts';
+import {
+	createAgent,
+	createOrchestrator,
+	isAgentProvider,
+	orchestratorRolesFor,
+	withRoleModels,
+} from './agentFactory.ts';
+import {
+	createFileTools,
+	createLLMAgent,
+	createLLMOrchestrator,
+	llmOrchestratorRolesFor,
+} from './agentLLMFactory.ts';
 import { buildRouter } from './routerFactory.ts';
 import { agentProviders, type AgentProvider, type RoleModel } from './types.ts';
 
@@ -461,8 +472,9 @@ function checkSettings(
 }
 
 /**
- * The default routes on `settings`, keeping each of `current` whose settings do not change, and
- * carrying on the conversation of one that does, from the model API to the model API.
+ * The default routes on `settings`, keeping each of `current` whose access and resolved roles do
+ * not change, and carrying on the conversation of one that does, from the model API to the model
+ * API.
  */
 async function defaultRoutes(
 	settings: CheckedSettings,
@@ -470,13 +482,15 @@ async function defaultRoutes(
 	current: DefaultRoutes | undefined,
 ): Promise<DefaultRoutes> {
 	const { access, provider, roles } = settings;
-	const chatKey = JSON.stringify([access, provider ?? null, roles.chat ?? null]);
+	// Each key holds what its route runs on, not the settings it came from: `provider` only picks
+	// the roles left out, so a change that leaves every role as it was keeps the route.
+	const chatKey = JSON.stringify([access, roles.chat ?? { provider: provider ?? 'anthropic' }]);
+	const codingDefaults =
+		access === 'agent-sdk' ? orchestratorRolesFor(provider) : llmOrchestratorRolesFor(provider);
+	const { planner, executor, reviewer } = roles;
 	const codingKey = JSON.stringify([
 		access,
-		provider ?? null,
-		roles.planner ?? null,
-		roles.executor ?? null,
-		roles.reviewer ?? null,
+		withRoleModels(codingDefaults, { planner, executor, reviewer }),
 	]);
 	const chat =
 		current?.chat.key === chatKey

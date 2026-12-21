@@ -364,6 +364,28 @@ describe('the execution settings of a routed conversation', () => {
 		expect(vi.mocked(OpenAI).mock.calls.length).toBe(openAIClients);
 	});
 
+	it('keeps every route when only a setting none of its roles uses changes', async () => {
+		modelAPIs();
+		const { decider } = steered();
+		const onClaude = { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'medium' } as const;
+		const roles = { chat: onClaude, planner: onClaude, executor: onClaude, reviewer: onClaude };
+		const router = await createDefaultRouter({
+			provider: 'anthropic',
+			roles,
+			workspace: repository(),
+			decider,
+			logger,
+		});
+		const clients = () =>
+			vi.mocked(Anthropic).mock.calls.length + vi.mocked(OpenAI).mock.calls.length;
+		const built = clients();
+
+		// Every role is named, so `provider` picks none of them and no route runs on anything new.
+		await router.configure({ roles });
+
+		expect(clients()).toBe(built);
+	});
+
 	it('keeps the settings it had when the new ones are refused', async () => {
 		const calls = modelAPIs();
 		const { decider } = steered();
