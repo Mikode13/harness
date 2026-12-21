@@ -118,9 +118,9 @@ export interface RoutedConversation extends Agent {
 	 * request that continues an earlier one still brings its answer. If the settings are refused
 	 * or a route cannot be built, the earlier settings stay.
 	 *
-	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings, for an
-	 * access `accesses` does not list, and for a key that is not one of the settings, which would
-	 * otherwise fall back to its default unnoticed.
+	 * @throws {InvalidAgentConfigError} as `createDefaultRouter` does for these settings, `providers`
+	 * included, for an access `accesses` does not list, and for a key that is not one of the
+	 * settings, which would otherwise fall back to its default unnoticed.
 	 * @throws {RunInProgressError} while a run works.
 	 * @throws {UnrecoverableError} when a route cannot be set up.
 	 */
@@ -149,9 +149,12 @@ const chatInstructions = [
  * execution settings change between runs with `configure`.
  *
  * @throws {InvalidAgentConfigError} for an unknown access or provider, a `workspace` with
- * `'agent-sdk'`, a role that does not exist, has no known provider, model and effort, or is on
- * another provider than `provider`, a route of the consumer's named `chat` or `coding`, whether
- * or not that route is left out, or one that `createRouter` rejects.
+ * `'agent-sdk'`, an `accesses` that is empty, lists an unknown access, leaves out `access` or
+ * lists `'agent-sdk'` beside a workspace, a `providers` that is empty or lists an unknown
+ * provider, a `provider` or a role on a provider `providers` does not list, a role that does not
+ * exist, has no known provider, model and effort, or is on another provider than `provider`, a
+ * route of the consumer's named `chat` or `coding`, whether or not that route is left out, or one
+ * that `createRouter` rejects.
  * @throws {UnrecoverableError} when a route cannot be set up, for example because
  * `OPENAI_API_KEY` or the Codex CLI binary is missing.
  */
