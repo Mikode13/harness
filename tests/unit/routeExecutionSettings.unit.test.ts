@@ -9,6 +9,7 @@ import { RunInProgressError } from '../../src/agent/domain/oneRunAtATime.ts';
 import {
 	createDefaultRouter,
 	type ExecutionSettings,
+	type RoutedConversation,
 } from '../../src/factory/infrastructure/defaultRouterFactory.ts';
 import type { AgentProvider } from '../../src/factory/infrastructure/types.ts';
 import type {
@@ -17,8 +18,11 @@ import type {
 	RouteQuestion,
 } from '../../src/routing/domain/router.ts';
 import { InvalidAgentConfigError, UnrecoverableError } from '../../src/shared/domain/errors.ts';
-import { InvalidSnapshotError } from '../../src/agent/domain/snapshot.ts';
-import type { RoutingSnapshot } from '../../src/routing/domain/routingSnapshot.ts';
+import {
+	InvalidSnapshotError,
+	UnsupportedSnapshotVersionError,
+} from '../../src/agent/domain/snapshot.ts';
+import type { RoutedConversationSnapshot } from '../../src/factory/infrastructure/routedConversationSnapshot.ts';
 import { fakeClaudeSdk } from '../support/fakeClaudeSdk.ts';
 
 // The error classes stay real: the clients classify failures by them.
@@ -150,6 +154,10 @@ function steered() {
 	};
 	return { decider, asked, to: (route: string) => (next = route) };
 }
+
+/** The snapshot as a consumer's storage gives it back. */
+const stored = (router: RoutedConversation) =>
+	JSON.parse(JSON.stringify(router.snapshot())) as RoutedConversationSnapshot;
 
 let parent: string;
 
@@ -496,13 +504,47 @@ describe('the execution settings of a routed conversation', () => {
 		await expect(createDefaultRouter({ ...options, decider, logger })).rejects.toThrow(message);
 	});
 
-	it('goes on from an earlier router’s routing context, on its own settings', async () => {
+	it('goes on in a fresh router as the one it was taken from would, chat and coding included', async () => {
 		const calls = modelAPIs();
-		const { decider, asked } = steered();
+		const { decider, asked, to } = steered();
 		const workspace = repository();
 		const first = await createDefaultRouter({ workspace, decider, logger });
 		await first.run('Remember the word heron.', { signal });
-		const restore = JSON.parse(JSON.stringify(first.snapshot())) as RoutingSnapshot;
+		to('coding');
+		await first.run('Rename heron to crane.', { signal });
+		const restore = stored(first);
+		const second = await createDefaultRouter({ workspace, decider, logger, restore });
+		// Restoring calls no model, judges nothing and loses nothing.
+		expect(calls.filter(({ role }) => role === 'planner')).toHaveLength(1);
+		expect(asked).toHaveLength(2);
+		expect(stored(second)).toEqual(restore);
+
+		/** What a request to each route sends the models and the decider. */
+		const goesOn = async (router: RoutedConversation) => {
+			const from = calls.length;
+			to('chat');
+			await router.run('Which word?', { signal });
+			to('coding');
+			await router.run('Now to stork.', { signal });
+			return { sent: calls.slice(from), asked: asked.splice(2) };
+		};
+		const fresh = await goesOn(second);
+		const kept = await goesOn(first);
+
+		expect(fresh).toEqual(kept);
+		const chat = fresh.sent.find(({ role }) => role === 'chat');
+		expect(chat?.sent).toContain('Remember the word heron.');
+		const planner = fresh.sent.find(({ role }) => role === 'planner');
+		expect(planner?.sent).toContain('Rename heron to crane.');
+	});
+
+	it('restores a conversation on its own settings, and leaves behind what it has no route for', async () => {
+		const calls = modelAPIs();
+		const { decider, asked, to } = steered();
+		const workspace = repository();
+		const first = await createDefaultRouter({ workspace, decider, logger });
+		await first.run('Remember the word heron.', { signal });
+		expect(Object.keys(stored(first).routes)).toEqual(['chat', 'coding']);
 
 		const second = await createDefaultRouter({
 			provider: 'openai',
@@ -510,33 +552,128 @@ describe('the execution settings of a routed conversation', () => {
 			workspace,
 			decider,
 			logger,
-			restore,
+			restore: stored(first),
 		});
+		to('chat');
 		await second.run('Which word?', { signal });
 
-		expect(asked[1]?.earlier).toEqual([
-			{ request: 'Remember the word heron.', answer: everyRole, route: 'chat' },
-		]);
-		// The snapshot brings back neither the settings nor the routes of the earlier router.
-		expect(asked[1]?.routes.map(({ name }) => name)).toEqual(['chat']);
 		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic', 'openai']);
-		// `configure` keeps the restored context, as it keeps any other.
+		expect(calls[1]?.sent).toContain('Remember the word heron.');
+		expect(asked[1]?.earlier.map(({ request }) => request)).toEqual(['Remember the word heron.']);
+		expect(asked[1]?.routes.map(({ name }) => name)).toEqual(['chat']);
+		expect(Object.keys(stored(second).routes)).toEqual(['chat']);
+
+		// A change of settings goes on from the restored conversation, as from any other.
 		await second.configure({ provider: 'anthropic' });
-		expect(second.snapshot().exchanges.map(({ request }) => request)).toEqual([
-			'Remember the word heron.',
-			'Which word?',
-		]);
+		await second.run('Are you sure?', { signal });
+		expect(calls[2]?.sent).toContain('Remember the word heron.');
 	});
 
-	it('refuses a snapshot it cannot restore before it builds a route', async () => {
+	it('holds no conversation of a route on the Agent SDKs, and restores none on them', async () => {
 		modelAPIs();
-		const restore = { format: 'mikode-harness/session', version: 1 } as unknown as RoutingSnapshot;
+		const { decider } = steered();
+		const onModels = await createDefaultRouter({
+			workspace: repository(),
+			coding: false,
+			decider,
+			logger,
+		});
+		await onModels.run('Remember the word heron.', { signal });
 
-		await expect(
-			createDefaultRouter({ workspace: repository(), logger, restore }),
-		).rejects.toBeInstanceOf(InvalidSnapshotError);
+		const onSdk = await createDefaultRouter({
+			access: 'agent-sdk',
+			provider: 'anthropic',
+			decider,
+			logger,
+			restore: stored(onModels),
+		});
+
+		expect(stored(onSdk)).toEqual({ ...stored(onModels), routes: {} });
+	});
+
+	it('takes no snapshot while a run works', async () => {
+		modelAPIs();
+		let decide: (() => void) | undefined;
+		const decider: RouteDecider = {
+			judge: () =>
+				new Promise(resolve => {
+					decide = () => {
+						resolve({ routes: { chat: 1, none: 0 } });
+					};
+				}),
+		};
+		const router = await createDefaultRouter({
+			workspace: repository(),
+			coding: false,
+			decider,
+			logger,
+		});
+
+		// The router is still deciding, so no route works yet.
+		const working = router.run('Hello.', { signal });
+		expect(() => router.snapshot()).toThrow(RunInProgressError);
+		decide?.();
+		await working;
+
+		expect(router.snapshot().routing.exchanges).toHaveLength(1);
+	});
+
+	it.each<[string, (whole: RoutedConversationSnapshot) => unknown, string]>([
+		['a router’s own snapshot', ({ routing }) => routing, 'Its format is'],
+		['a route that is not a default one', whole => ({ ...whole, routes: { mine: {} } }), 'routes'],
+		['no routing context', whole => ({ ...whole, routing: undefined }), 'routing'],
+		[
+			'a routing context that is not whole',
+			whole => ({ ...whole, routing: { ...whole.routing, exchanges: 1 } }),
+			'The routing part: exchanges',
+		],
+		[
+			'a chat that is not one',
+			whole => ({ ...whole, routes: { chat: whole.routes.coding } }),
+			"The chat route's part: Its format is",
+		],
+		[
+			'a coding whose role is not whole',
+			({ routes, ...whole }) => ({
+				...whole,
+				routes: {
+					coding: { ...routes.coding, roles: { ...routes.coding?.roles, planner: {} } },
+				},
+			}),
+			"The coding route's part: The planner's conversation: Its format is",
+		],
+	])('refuses %s before it builds a route', async (_, change, cause) => {
+		modelAPIs();
+		const workspace = repository();
+		const { decider } = steered();
+		const whole = stored(await createDefaultRouter({ workspace, decider, logger }));
+		vi.mocked(Anthropic).mockClear();
+		vi.mocked(OpenAI).mockClear();
+		const restore = change(whole) as RoutedConversationSnapshot;
+
+		// Refused even where the router would leave that part behind.
+		const refused = createDefaultRouter({ workspace, coding: false, decider, logger, restore });
+
+		await expect(refused).rejects.toBeInstanceOf(InvalidSnapshotError);
+		await expect(refused).rejects.toMatchObject({
+			cause: expect.stringContaining(cause) as string,
+		});
 		expect(vi.mocked(Anthropic)).not.toHaveBeenCalled();
 		expect(vi.mocked(OpenAI)).not.toHaveBeenCalled();
+	});
+
+	it('refuses a part of a later release’s version, with the version', async () => {
+		modelAPIs();
+		const { decider } = steered();
+		const workspace = repository();
+		const whole = stored(await createDefaultRouter({ workspace, decider, logger }));
+		const chat = { ...whole.routes.chat, version: 2 };
+		const restore = { ...whole, routes: { chat } } as unknown as RoutedConversationSnapshot;
+
+		const refused = createDefaultRouter({ workspace, decider, logger, restore });
+
+		await expect(refused).rejects.toBeInstanceOf(UnsupportedSnapshotVersionError);
+		await expect(refused).rejects.toMatchObject({ version: 2 });
 	});
 
 	it('refuses to change the settings while a run works', async () => {

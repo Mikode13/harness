@@ -1,9 +1,8 @@
 import {
-	InvalidSnapshotError,
+	type InvalidSnapshotError,
 	orchestratorRoles,
 	sessionFormat,
 	sessionVersions,
-	UnsupportedSnapshotVersionError,
 } from '#src/agent/domain/snapshot';
 import type { RestoredConversation } from '#src/engines/domain/model/agentSnapshot';
 import type { Session } from '#src/shared/domain/session';
@@ -12,6 +11,7 @@ import {
 	describe,
 	invalidSnapshot,
 	readEnvelope,
+	readPart,
 	readSessionName,
 	type SnapshotKind,
 } from './snapshotReading.ts';
@@ -71,17 +71,8 @@ export function readSessionSnapshot(value: unknown): RestoredSession {
 		);
 	}
 	const byRole = roles as Record<OrchestratorRole, unknown>;
-	const read = (role: OrchestratorRole): RestoredConversation => {
-		try {
-			return readConversationSnapshot(byRole[role]);
-		} catch (error) {
-			if (!(error instanceof InvalidSnapshotError)) throw error;
-			const cause = `The ${role}'s conversation: ${error.cause}`;
-			throw error instanceof UnsupportedSnapshotVersionError
-				? new UnsupportedSnapshotVersionError(error.message, { cause, version: error.version })
-				: new InvalidSnapshotError(error.message, { cause });
-		}
-	};
+	const read = (role: OrchestratorRole): RestoredConversation =>
+		readPart(`The ${role}'s conversation`, () => readConversationSnapshot(byRole[role]));
 	return {
 		session: restoredSession,
 		roles: { planner: read('planner'), executor: read('executor'), reviewer: read('reviewer') },

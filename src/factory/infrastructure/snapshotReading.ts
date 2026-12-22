@@ -86,6 +86,22 @@ export function readContent<Schema extends z.ZodType>(
 	return json as z.infer<Schema>;
 }
 
+/**
+ * What `read` reads from a part of a snapshot, such as one agent's conversation, whose failure
+ * keeps its class and names the part, as in `The planner's conversation: …`.
+ */
+export function readPart<Part>(name: string, read: () => Part): Part {
+	try {
+		return read();
+	} catch (error) {
+		if (!(error instanceof InvalidSnapshotError)) throw error;
+		const cause = `${name}: ${error.cause}`;
+		throw error instanceof UnsupportedSnapshotVersionError
+			? new UnsupportedSnapshotVersionError(error.message, { cause, version: error.version })
+			: new InvalidSnapshotError(error.message, { cause });
+	}
+}
+
 /** A blank name is none, as `RunOptions.session` takes it. */
 export function readSessionName({ id, name }: { id: string; name?: string | undefined }): Session {
 	return name === undefined || name.trim() === '' ? { id } : { id, name };

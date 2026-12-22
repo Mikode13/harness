@@ -464,7 +464,7 @@ why it is the only place that knows every provider.
 
 `src/index.ts` is the public API: `createAgent`, `createOrchestrator`, `createLLMAgent`,
 `createLLMOrchestrator`, `workflowAsAgent` with its `WorkflowAsAgentOptions`, `createRouter` with its `CreateRouterOptions`, `createDefaultRouter` with its
-`CreateDefaultRouterOptions`, `ExecutionSettings` and `RoutedConversation`, `defaultRouteNames`, `defaultRouteRoles`,
+`CreateDefaultRouterOptions`, `ExecutionSettings`, `RoutedConversation` and `RoutedConversationSnapshot`, `defaultRouteNames`, `defaultRouteRoles`,
 `DefaultRouteRole` and `DefaultRouteRoles`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, `RoutingAgent` and `RoutingSnapshot`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
 type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
@@ -695,11 +695,18 @@ next request can continue it; a cancelled run is not kept. No other route runs i
 `format` `mikode-harness/routing`, `version` 1, the router's own `Session`, and `exchanges`, the
 latest eight requests it routed, each with its answer, its route and, for a continuation, the
 request its job started with (`job`). `RecordingRoutingAgent` (internal) still offers it outside the
-record. `createRouter` and `createDefaultRouter` with `restore` call `readRoutingSnapshot` before they
-build anything, and the `RouterAgent` starts with those exchanges and that session. It names no route of the new
+record. `createRouter` with `restore` calls `readRoutingSnapshot` before it builds anything, and the `RouterAgent` starts with those exchanges and that session. It names no route of the new
 router's: an exchange's `route` is history, and `decide` chooses only among the routes given. The
-readers of the three snapshot formats share `snapshotReading.ts`: the format, then the version, then
-the content as JSON gives it back. The default routes' own conversations are not in it.
+readers of the snapshot formats share `snapshotReading.ts`: the format, then the version, then
+the content as JSON gives it back.
+
+`RoutedConversation.snapshot()`, of `createDefaultRouter`, composes them in a
+`RoutedConversationSnapshot`: `format` `mikode-harness/routed-conversation`, `version` 1, `routing`,
+the `RoutingSnapshot`, and `routes`, chat's `ConversationSnapshot` and coding's `SessionSnapshot`,
+each only while that route runs on the model API. It takes the router's first, which refuses while a
+run works or `configure` builds. `readRoutedConversationSnapshot` checks every part with the reader of its
+format, naming the part that fails, before any route is built; `defaultRoutes` then gives each route's
+snapshot to the factory that builds it, as it does for a route `configure` builds anew.
 
 **A workflow turn.** On `createOrchestrator`, `OrchestratorAgent.run` loops up to `maxAttempts`
 rounds of planner → executor → reviewer; `createLLMOrchestrator`'s phased turn follows. The

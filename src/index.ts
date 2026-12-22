@@ -149,6 +149,7 @@ export {
 	type RouteAccess,
 	type RoutedConversation,
 } from './factory/infrastructure/defaultRouterFactory.ts';
+export type { RoutedConversationSnapshot } from './factory/infrastructure/routedConversationSnapshot.ts';
 export {
 	noRouteAnswer,
 	type Route,

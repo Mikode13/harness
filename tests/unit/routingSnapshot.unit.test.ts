@@ -265,7 +265,7 @@ describe('a routing snapshot', () => {
 	});
 
 	it('serves a consumer that keeps its conversations in memory, a router per request', async () => {
-		// The example of the README, which needs only the public API.
+		// As the README's example does with the default router, on the public API alone.
 		const conversations = new Map<string, string>();
 		const seen = nothing();
 		const answer = async (conversation: string, request: string, options: RunOptions) => {
