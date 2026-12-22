@@ -1,4 +1,4 @@
-import type { Agent, AgentResponse, RunOptions } from '#src/agent/domain/agent';
+import type { AgentResponse, RunOptions } from '#src/agent/domain/agent';
 import type {
 	ConversationAgent,
 	ConversationSnapshot,
@@ -7,6 +7,7 @@ import type {
 } from '#src/agent/domain/snapshot';
 import { InstructedAgent } from '#src/orchestration/domain/model/instructedAgent';
 import type { Route, RouteDecider, RouterAgent } from '#src/routing/domain/router';
+import type { RoutingAgent, RoutingSnapshot } from '#src/routing/domain/routingSnapshot';
 import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import { isOneOf } from '#src/shared/domain/isOneOf';
 import type { ILogger } from '#src/shared/domain/logger';
@@ -26,6 +27,7 @@ import {
 	llmOrchestratorRolesFor,
 } from './agentLLMFactory.ts';
 import { buildRouter } from './routerFactory.ts';
+import { readRoutingSnapshot } from './routingSnapshot.ts';
 import { agentProviders, type AgentProvider, type RoleModel } from './types.ts';
 
 /** How the default routes reach their provider: its model API, or its Agent SDK. */
@@ -111,14 +113,22 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	 * whatever `provider`, `providers` and `roles` say.
 	 */
 	decider?: RouteDecider;
+	/**
+	 * A snapshot an earlier router's `snapshot()` took, to go on from its routing context: see
+	 * `CreateRouterOptions.restore`. The settings are this call's, not the earlier router's. The
+	 * default routes start conversations of their own: a request that continues an earlier one
+	 * brings it, with its answer. Checked whole before any route is built.
+	 */
+	restore?: RoutingSnapshot;
 	logger?: ILogger;
 }
 
 /**
  * The router `createDefaultRouter` returns: an `Agent` every turn of a conversation goes to,
- * whose execution settings change between its runs.
+ * whose execution settings change between its runs. Its `snapshot()` holds the routing context,
+ * not the settings nor the default routes' own conversations.
  */
-export interface RoutedConversation extends Agent {
+export interface RoutedConversation extends RoutingAgent {
 	/**
 	 * Replaces the execution settings whole, from the next run on: a field left out takes its
 	 * default, `access` included, so settings for a router that is not on `'model-api'` name
@@ -166,6 +176,8 @@ const chatInstructions = [
  * exist, has no known provider, model and effort, or is on another provider than `provider`, a
  * route of the consumer's named `chat` or `coding`, whether or not that route is left out, or one
  * that `createRouter` rejects.
+ * @throws {InvalidSnapshotError} for a `restore` `createRouter` refuses, and
+ * `UnsupportedSnapshotVersionError` for one of a version this release does not restore.
  * @throws {UnrecoverableError} when a route cannot be set up, for example because
  * `OPENAI_API_KEY` or the Codex CLI binary is missing.
  */
@@ -178,8 +190,11 @@ export async function createDefaultRouter(
 		routes = [],
 		autoApprove = false,
 		decider,
+		restore,
 		logger = new Logger(),
 	} = options;
+	// First, so a snapshot that cannot be restored fails before any route is built.
+	const earlier = restore === undefined ? undefined : readRoutingSnapshot(restore);
 	const settings = checkSettings(options, workspace);
 	const accesses = checkAccesses(options.accesses ?? [settings.access], settings.access, workspace);
 	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
@@ -206,20 +221,21 @@ export async function createDefaultRouter(
 	const { agent, router } = buildRouter({
 		routes: [...routesOf(defaults), ...routes],
 		...(decider ? { decider } : {}),
+		earlier,
 		logger,
 	});
 	return new DefaultRouter(agent, router, fixed, [...routes], defaults);
 }
 
 class DefaultRouter implements RoutedConversation {
-	private readonly agent: Agent;
+	private readonly agent: RoutingAgent;
 	private readonly router: RouterAgent;
 	private readonly fixed: FixedSettings;
 	private readonly consumerRoutes: Route[];
 	private defaults: DefaultRoutes;
 
 	constructor(
-		agent: Agent,
+		agent: RoutingAgent,
 		router: RouterAgent,
 		fixed: FixedSettings,
 		consumerRoutes: Route[],
@@ -234,6 +250,10 @@ class DefaultRouter implements RoutedConversation {
 
 	run(prompt: string, options: RunOptions): Promise<AgentResponse> {
 		return this.agent.run(prompt, options);
+	}
+
+	snapshot(): RoutingSnapshot {
+		return this.agent.snapshot();
 	}
 
 	async configure(settings: ExecutionSettings): Promise<void> {

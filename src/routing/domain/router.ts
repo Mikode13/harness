@@ -1,6 +1,7 @@
 import type { Agent, AgentResponse, RouteChoice, RunOptions } from '#src/agent/domain/agent';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
+import { snapshotInRun } from '#src/agent/domain/snapshot';
 import { readAnswers, type UserQuestion } from '#src/agent/domain/question';
 import {
 	InvalidAgentConfigError,
@@ -9,6 +10,8 @@ import {
 } from '#src/shared/domain/errors';
 import { isAbortError } from '#src/shared/domain/isAbortError';
 import { classifyHostFailure, describeFailure } from '#src/shared/domain/providerFailure';
+import type { Session } from '#src/shared/domain/session';
+import { routingFormat, type RoutingAgent, type RoutingSnapshot } from './routingSnapshot.ts';
 
 /** One agent or workflow the router may run, with what it does, as the decider reads it. */
 export interface Route {
@@ -93,6 +96,12 @@ const whichJob = 'Which earlier request does this continue?';
 /** What a request no route can run is answered with. */
 export const noRouteAnswer = 'None of the agents or workflows available here can do this.';
 
+/** What a router goes on from: what a `RoutingSnapshot` holds, read and checked. */
+export type RestoredRouting = Pick<RoutingSnapshot, 'session' | 'exchanges'>;
+
+/** An exchange of the router's own, which always has the route that ran it. */
+type KeptExchange = RoutedExchange & { route: string };
+
 /**
  * Chooses, for each request, the route that runs it, and runs it: an `Agent` a consumer runs as
  * any other. It asks the user which earlier request a request continues when two are both
@@ -101,27 +110,53 @@ export const noRouteAnswer = 'None of the agents or workflows available here can
  * when no route fits, and an empty one when the user must say which job.
  *
  * Its conversation is the requests it routed and what each run answered, or what stopped it,
- * so a request that continues one of them can be told apart. It runs one request at a time.
+ * so a request that continues one of them can be told apart. `snapshot()` gives it, and a router
+ * built with it as `earlier` goes on from it. It runs one request at a time.
  */
-export class RouterAgent implements Agent {
+export class RouterAgent implements RoutingAgent {
 	private routes: Route[];
 	private readonly decider: RouteDecider;
-	private readonly exchanges: RoutedExchange[] = [];
+	private readonly exchanges: KeptExchange[] = [];
 	/** The request each kept continuation's job started with. */
 	private readonly jobs = new WeakMap<RoutedExchange, string>();
 	private readonly oneRun = new OneRunAtATime();
 	// The session its runs belong to when their options name none, whichever route runs them.
-	private readonly session = newSession();
+	private readonly session: Session;
 
 	/** @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects. */
-	constructor({ routes, decider }: { routes: Route[]; decider: RouteDecider }) {
+	constructor({
+		routes,
+		decider,
+		earlier,
+	}: {
+		routes: Route[];
+		decider: RouteDecider;
+		/** The conversation it goes on from; without it, it starts one of its own. */
+		earlier?: RestoredRouting | undefined;
+	}) {
 		checkRoutes(routes);
 		this.routes = [...routes];
 		this.decider = decider;
+		this.session = earlier ? { ...earlier.session } : newSession();
+		for (const { job, ...exchange } of earlier?.exchanges ?? []) this.remember(exchange, job);
 	}
 
 	run(prompt: string, options: RunOptions): Promise<AgentResponse> {
 		return this.oneRun.run(() => this.route(prompt, options));
+	}
+
+	snapshot(): RoutingSnapshot {
+		if (this.oneRun.busy) throw snapshotInRun();
+		return {
+			format: routingFormat,
+			version: 1,
+			session: { ...this.session },
+			exchanges: this.exchanges.map(exchange => {
+				const job = this.jobs.get(exchange);
+				const { request, answer, route } = exchange;
+				return { request, answer, route, ...(job === undefined ? {} : { job }) };
+			}),
+		};
 	}
 
 	/**
@@ -196,11 +231,11 @@ export class RouterAgent implements Agent {
 	private keep(decision: RouteDecision, route: string, answer: string): void {
 		const job =
 			decision.continues && (this.jobs.get(decision.continues) ?? decision.continues.request);
-		const exchange: RoutedExchange = {
-			request: job ? withJob(decision.request, job) : decision.request,
-			answer,
-			route,
-		};
+		const request = job ? withJob(decision.request, job) : decision.request;
+		this.remember({ request, answer, route }, job);
+	}
+
+	private remember(exchange: KeptExchange, job: string | undefined): void {
 		if (job) this.jobs.set(exchange, job);
 		this.exchanges.push(exchange);
 		// Only the latest are judged, so only they are kept.

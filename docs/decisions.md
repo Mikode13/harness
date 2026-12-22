@@ -3839,3 +3839,44 @@ may run on. Automatic fallback to another provider is out of scope.
   [#212](https://github.com/Mikode13/harness/issues/212).
 - A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
   failure's message and cause.
+
+## A router's conversation is taken and restored as a snapshot
+
+**Decision:** `createRouter` and `createDefaultRouter` return a `RoutingAgent`, whose `snapshot()`
+gives the routing context between runs as versioned plain JSON, a `RoutingSnapshot`, and both
+take it in `restore`. It holds what the next decision reads: the router's session and the latest
+eight requests it routed, each with its answer, its route and the request its job started with.
+The routes, the decider and the execution settings are always those of the router that restores
+it. Without `restore`, a router starts empty, whatever session its runs name.
+
+**Context:** [#202](https://github.com/Mikode13/harness/issues/202). The API starts an executor
+for each run ([harness-api#31](https://github.com/Mikode13/harness-api/issues/31)), so a router
+that lives in one process forgot the conversation at every turn. The prompt, the run record and
+the response were checked first, and they do not hold enough to build the context again:
+
+- Which earlier request a request continues is nowhere when the decider said so clearly, so its
+  job, and the request the router keeps for it, cannot be known.
+- A run that failed ends its record without the route that ran it.
+- A question the router asked, about which job continues, is recorded as one its route asked, so
+  a free-text answer cannot be told to be part of the request.
+
+**Alternatives considered:**
+
+- **Those three in the run record, and the consumer builds the context from it.** Not chosen: each
+  consumer would copy the router's rules for what it keeps, such as a continuation's request and a
+  failure's answer, and get another context when they change. New fields a reader needs would also
+  change `runRecordVersion`.
+- **The consumer passes `RoutedExchange`s.** Not chosen: they do not hold the job, and without a
+  version an incompatible one is not told apart.
+- **A storage port, or a lookup by session.** Not chosen: the harness stores nothing, and a
+  session can outlive its active conversation.
+
+**Consequences:**
+
+- The record's entries do not change, nor does `runRecordVersion`.
+- A consumer stores the snapshot once `run()` settles, also when it rejects. A process that dies
+  in a run leaves the last one stored, without that run.
+- The snapshot has the whole answers, as the router keeps them, not cut as Jev is sent them.
+- The conversations of the routes' agents are not in it. A consumer that builds its own routes
+  restores each with its own snapshot; the default routes' cannot be taken yet, so in a router
+  built for each request `chat` remembers only what the request it continues brings.

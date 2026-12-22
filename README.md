@@ -506,6 +506,53 @@ await router.configure({ provider: 'openai' });
   as it stays without a router: the files it changed, and the commits of
   `UnrecoverableCommittedRunError`. A cancelled run is not kept.
 
+#### Going on in a new process
+
+A router keeps its conversation in memory. Between runs, `snapshot()` gives it as plain JSON, a
+`RoutingSnapshot`, and the `restore` of `createRouter` or `createDefaultRouter` goes on from it,
+so a consumer can build a router for each request and get the decisions one long-lived router
+would have made. Without `restore`, a router starts an empty conversation, whatever session its
+runs name: a session's id never looks anything up. The harness stores nothing; where, and for
+how long, is yours. Here, in memory:
+
+```ts
+import { createRouter, type RoutingSnapshot, type RunOptions } from '@mikode13/harness';
+
+const conversations = new Map<string, string>();
+
+async function answer(conversation: string, request: string, options: RunOptions) {
+	const saved = conversations.get(conversation);
+	const router = createRouter({
+		routes,
+		...(saved ? { restore: JSON.parse(saved) as RoutingSnapshot } : {}),
+	});
+	try {
+		return await router.run(request, options);
+	} finally {
+		conversations.set(conversation, JSON.stringify(router.snapshot()));
+	}
+}
+```
+
+- It holds the router's session and the latest eight requests it routed, oldest first: each
+  with what its run answered, the route that ran it, and, for one that continued an earlier
+  request, the request its job started with, even when that one has left the eight.
+- Take it once `run()` settles, also when it rejects: a request whose run failed is in it,
+  answered with what stopped it, and a cancelled one is not, so what completed before stays. While
+  a run works, `snapshot()` throws `RunInProgressError`.
+- The routes, the decider and the settings are those of the router that restores it. An earlier
+  request may name a route that router does not have: it is history for the decider, and only the
+  new router's routes can run. Restoring runs nothing again: no agent, no tool, no decision.
+- It does not hold what the agents of the routes keep. A `createLLMAgent` or a
+  `createLLMOrchestrator` you pass as a route is restored with its [own
+  snapshot](#saving-and-restoring-a-conversation). The `chat` and `coding` of
+  `createDefaultRouter` start conversations of their own, and a request that continues an earlier
+  one brings that one, with its answer.
+- **It can hold secrets**: an answer can quote the repository or a command's output. Store it as
+  you would those.
+- One that is not whole throws `InvalidSnapshotError`, and one of a version this release does not
+  restore `UnsupportedSnapshotVersionError`, before any request is judged.
+
 ### Validating factory options
 
 The provider-aware guards validate command-line strings before a factory is built. Use the

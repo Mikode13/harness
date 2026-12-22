@@ -50,7 +50,7 @@ import type { Transcript, TranscriptCallback } from '#src/agent/domain/transcrip
 import { type InboxReader, readerOf } from '#src/agent/domain/inbox';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
-import type { ConversationSnapshot } from '#src/agent/domain/snapshot';
+import { type ConversationSnapshot, snapshotInRun } from '#src/agent/domain/snapshot';
 import type { Session } from '#src/shared/domain/session';
 import {
 	type AgentTool,
@@ -116,7 +116,6 @@ import {
 	conversationSnapshotOf,
 	EnclosingRuns,
 	type RestoredConversation,
-	snapshotInRun,
 } from './agentSnapshot.ts';
 
 function describePart(part: MessagePart): ProgressEvent | undefined {

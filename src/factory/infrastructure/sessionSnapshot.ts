@@ -7,7 +7,14 @@ import {
 } from '#src/agent/domain/snapshot';
 import type { RestoredConversation } from '#src/engines/domain/model/agentSnapshot';
 import type { Session } from '#src/shared/domain/session';
-import { describe, readConversationSnapshot } from './conversationSnapshot.ts';
+import { readConversationSnapshot } from './conversationSnapshot.ts';
+import {
+	describe,
+	invalidSnapshot,
+	readEnvelope,
+	readSessionName,
+	type SnapshotKind,
+} from './snapshotReading.ts';
 
 type OrchestratorRole = (typeof orchestratorRoles)[number];
 
@@ -16,6 +23,13 @@ export interface RestoredSession {
 	session: Session;
 	roles: Record<OrchestratorRole, RestoredConversation>;
 }
+
+const kind: SnapshotKind = {
+	name: 'session',
+	of: "a composed agent's session",
+	format: sessionFormat,
+	versions: sessionVersions,
+};
 
 const keys = ['format', 'version', 'flow', 'boundary', 'session', 'roles'];
 
@@ -31,29 +45,8 @@ const keys = ['format', 'version', 'flow', 'boundary', 'session', 'roles'];
  * the planner, the executor and the reviewer, or a role's conversation that cannot be restored.
  */
 export function readSessionSnapshot(value: unknown): RestoredSession {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		throw invalid('It is not an object.');
-	}
-	const snapshot = value as Record<string, unknown>;
-	const { format, version, flow, boundary, session, roles } = snapshot;
-	if (format !== sessionFormat) {
-		throw invalid(
-			`Its format is ${describe(format)}, not "${sessionFormat}": it is not a snapshot of a composed agent's session.`,
-		);
-	}
-	// A version that is no whole number is no version a release could have written.
-	if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
-		throw invalid(`Its version is ${describe(version)}, not a version number.`);
-	}
-	if (!(sessionVersions as readonly unknown[]).includes(version)) {
-		throw new UnsupportedSnapshotVersionError(
-			'The session snapshot is of a version this release cannot restore',
-			{
-				cause: `Its version is ${describe(version)}; this release restores version ${sessionVersions.join(', ')}. A later release of the harness may restore it.`,
-				version,
-			},
-		);
-	}
+	const snapshot = readEnvelope(value, kind);
+	const { flow, boundary, session, roles } = snapshot;
 	const extra = Object.keys(snapshot).filter(key => !keys.includes(key));
 	if (extra.length > 0) throw invalid(`It has keys its format does not: ${extra.join(', ')}.`);
 	if (flow !== 'llm-orchestrator') {
@@ -107,10 +100,9 @@ function readSession(value: unknown): Session {
 	if (Object.keys(rest).length > 0) {
 		throw invalid(`Its session has keys a session does not: ${Object.keys(rest).join(', ')}.`);
 	}
-	// A blank name is none, as `RunOptions.session` takes it.
-	return name === undefined || name.trim() === '' ? { id } : { id, name };
+	return readSessionName({ id, name });
 }
 
 function invalid(cause: string): InvalidSnapshotError {
-	return new InvalidSnapshotError('The session snapshot cannot be restored', { cause });
+	return invalidSnapshot(kind, cause);
 }

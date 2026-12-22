@@ -8,13 +8,14 @@ import {
 	type SessionAgent,
 	type SessionSnapshot,
 	sessionFormat,
+	snapshotInRun,
 } from '#src/agent/domain/snapshot';
 import type { Session } from '#src/shared/domain/session';
 import type { Transcript, TranscriptCallback } from '#src/agent/domain/transcript';
 import type { HistoryReader } from '#src/engines/domain/model/historyFollower';
 import { type Compactor, recentKeptSteps } from '#src/engines/domain/model/compactor';
 import { LLMAgent } from '#src/engines/domain/model/llmAgent';
-import { type RestoredConversation, snapshotInRun } from '#src/engines/domain/model/agentSnapshot';
+import type { RestoredConversation } from '#src/engines/domain/model/agentSnapshot';
 import { JevContextTriage } from '#src/llm/infrastructure/jevContextTriage';
 import type { LLMClient } from '#src/llm/domain/llm';
 import {

@@ -17,6 +17,8 @@ import type {
 	RouteQuestion,
 } from '../../src/routing/domain/router.ts';
 import { InvalidAgentConfigError, UnrecoverableError } from '../../src/shared/domain/errors.ts';
+import { InvalidSnapshotError } from '../../src/agent/domain/snapshot.ts';
+import type { RoutingSnapshot } from '../../src/routing/domain/routingSnapshot.ts';
 import { fakeClaudeSdk } from '../support/fakeClaudeSdk.ts';
 
 // The error classes stay real: the clients classify failures by them.
@@ -492,6 +494,49 @@ describe('the execution settings of a routed conversation', () => {
 		const { decider } = steered();
 
 		await expect(createDefaultRouter({ ...options, decider, logger })).rejects.toThrow(message);
+	});
+
+	it('goes on from an earlier router’s routing context, on its own settings', async () => {
+		const calls = modelAPIs();
+		const { decider, asked } = steered();
+		const workspace = repository();
+		const first = await createDefaultRouter({ workspace, decider, logger });
+		await first.run('Remember the word heron.', { signal });
+		const restore = JSON.parse(JSON.stringify(first.snapshot())) as RoutingSnapshot;
+
+		const second = await createDefaultRouter({
+			provider: 'openai',
+			coding: false,
+			workspace,
+			decider,
+			logger,
+			restore,
+		});
+		await second.run('Which word?', { signal });
+
+		expect(asked[1]?.earlier).toEqual([
+			{ request: 'Remember the word heron.', answer: everyRole, route: 'chat' },
+		]);
+		// The snapshot brings back neither the settings nor the routes of the earlier router.
+		expect(asked[1]?.routes.map(({ name }) => name)).toEqual(['chat']);
+		expect(calls.map(({ provider }) => provider)).toEqual(['anthropic', 'openai']);
+		// `configure` keeps the restored context, as it keeps any other.
+		await second.configure({ provider: 'anthropic' });
+		expect(second.snapshot().exchanges.map(({ request }) => request)).toEqual([
+			'Remember the word heron.',
+			'Which word?',
+		]);
+	});
+
+	it('refuses a snapshot it cannot restore before it builds a route', async () => {
+		modelAPIs();
+		const restore = { format: 'mikode-harness/session', version: 1 } as unknown as RoutingSnapshot;
+
+		await expect(
+			createDefaultRouter({ workspace: repository(), logger, restore }),
+		).rejects.toBeInstanceOf(InvalidSnapshotError);
+		expect(vi.mocked(Anthropic)).not.toHaveBeenCalled();
+		expect(vi.mocked(OpenAI)).not.toHaveBeenCalled();
 	});
 
 	it('refuses to change the settings while a run works', async () => {
