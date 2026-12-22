@@ -1,4 +1,4 @@
-import type { AgentResponse, RunOptions } from '#src/agent/domain/agent';
+import type { Agent, AgentResponse, RunOptions } from '#src/agent/domain/agent';
 import type {
 	ConversationAgent,
 	ConversationSnapshot,
@@ -7,7 +7,7 @@ import type {
 } from '#src/agent/domain/snapshot';
 import { InstructedAgent } from '#src/orchestration/domain/model/instructedAgent';
 import type { Route, RouteDecider, RouterAgent } from '#src/routing/domain/router';
-import type { RoutingAgent, RoutingSnapshot } from '#src/routing/domain/routingSnapshot';
+import type { RoutingAgent } from '#src/routing/domain/routingSnapshot';
 import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import { isOneOf } from '#src/shared/domain/isOneOf';
 import type { ILogger } from '#src/shared/domain/logger';
@@ -27,7 +27,11 @@ import {
 	llmOrchestratorRolesFor,
 } from './agentLLMFactory.ts';
 import { buildRouter } from './routerFactory.ts';
-import { readRoutingSnapshot } from './routingSnapshot.ts';
+import {
+	readRoutedConversationSnapshot,
+	routedConversationFormat,
+	type RoutedConversationSnapshot,
+} from './routedConversationSnapshot.ts';
 import { agentProviders, type AgentProvider, type RoleModel } from './types.ts';
 
 /** How the default routes reach their provider: its model API, or its Agent SDK. */
@@ -114,21 +118,30 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	 */
 	decider?: RouteDecider;
 	/**
-	 * A snapshot an earlier router's `snapshot()` took, to go on from its routing context: see
-	 * `CreateRouterOptions.restore`. The settings are this call's, not the earlier router's. The
-	 * default routes start conversations of their own: a request that continues an earlier one
-	 * brings it, with its answer. Checked whole before any route is built.
+	 * A snapshot an earlier router's `snapshot()` took, parsed from the JSON it was stored as, to
+	 * go on from: its routing context, as `CreateRouterOptions.restore` does, and, on the model
+	 * API, the conversations of its default routes, whatever provider they now run on. The settings
+	 * are this call's, not the earlier router's. A conversation this router has no use for, any on
+	 * the Agent SDKs or coding's with `coding: false`, is left behind, and its own snapshot does
+	 * not hold it. Checked whole before any route is built.
 	 */
-	restore?: RoutingSnapshot;
+	restore?: RoutedConversationSnapshot;
 	logger?: ILogger;
 }
 
 /**
  * The router `createDefaultRouter` returns: an `Agent` every turn of a conversation goes to,
- * whose execution settings change between its runs. Its `snapshot()` holds the routing context,
- * not the settings nor the default routes' own conversations.
+ * whose execution settings change between its runs.
  */
-export interface RoutedConversation extends RoutingAgent {
+export interface RoutedConversation extends Agent {
+	/**
+	 * A copy of the conversation: the routing context and, on the model API, the conversation of
+	 * each default route, but no settings.
+	 *
+	 * @throws {RunInProgressError} while a run works on the router, or `configure` builds its
+	 * routes: take it once they settle.
+	 */
+	snapshot(): RoutedConversationSnapshot;
 	/**
 	 * Replaces the execution settings whole, from the next run on: a field left out takes its
 	 * default, `access` included, so settings for a router that is not on `'model-api'` name
@@ -176,7 +189,7 @@ const chatInstructions = [
  * exist, has no known provider, model and effort, or is on another provider than `provider`, a
  * route of the consumer's named `chat` or `coding`, whether or not that route is left out, or one
  * that `createRouter` rejects.
- * @throws {InvalidSnapshotError} for a `restore` `createRouter` refuses, and
+ * @throws {InvalidSnapshotError} for a `restore` that is not a whole, valid snapshot, and
  * `UnsupportedSnapshotVersionError` for one of a version this release does not restore.
  * @throws {UnrecoverableError} when a route cannot be set up, for example because
  * `OPENAI_API_KEY` or the Codex CLI binary is missing.
@@ -194,7 +207,7 @@ export async function createDefaultRouter(
 		logger = new Logger(),
 	} = options;
 	// First, so a snapshot that cannot be restored fails before any route is built.
-	const earlier = restore === undefined ? undefined : readRoutingSnapshot(restore);
+	const earlier = restore === undefined ? undefined : readRoutedConversationSnapshot(restore);
 	const settings = checkSettings(options, workspace);
 	const accesses = checkAccesses(options.accesses ?? [settings.access], settings.access, workspace);
 	// A client reads `route: 'coding'` as the harness's orchestrator, so the name stays taken
@@ -217,11 +230,11 @@ export async function createDefaultRouter(
 		accesses,
 		logger,
 	};
-	const defaults = await defaultRoutes(settings, fixed, undefined);
+	const defaults = await defaultRoutes(settings, fixed, undefined, earlier?.routes);
 	const { agent, router } = buildRouter({
 		routes: [...routesOf(defaults), ...routes],
 		...(decider ? { decider } : {}),
-		earlier,
+		earlier: earlier?.routing,
 		logger,
 	});
 	return new DefaultRouter(agent, router, fixed, [...routes], defaults);
@@ -252,8 +265,17 @@ class DefaultRouter implements RoutedConversation {
 		return this.agent.run(prompt, options);
 	}
 
-	snapshot(): RoutingSnapshot {
-		return this.agent.snapshot();
+	snapshot(): RoutedConversationSnapshot {
+		// First, as it refuses while a run works: the routes are idle while the router decides.
+		const routing = this.agent.snapshot();
+		const chat = this.defaults.chat.snapshot?.();
+		const coding = this.defaults.coding?.snapshot?.();
+		return {
+			format: routedConversationFormat,
+			version: 1,
+			routing,
+			routes: { ...(chat ? { chat } : {}), ...(coding ? { coding } : {}) },
+		};
 	}
 
 	async configure(settings: ExecutionSettings): Promise<void> {
@@ -494,12 +516,13 @@ function checkSettings(
 /**
  * The default routes on `settings`, keeping each of `current` whose access and resolved roles do
  * not change, and carrying on the conversation of one that does, from the model API to the model
- * API.
+ * API. The first ones carry on those of `restored`, taken from another router's.
  */
 async function defaultRoutes(
 	settings: CheckedSettings,
 	fixed: FixedSettings,
 	current: DefaultRoutes | undefined,
+	restored: RoutedConversationSnapshot['routes'] = {},
 ): Promise<DefaultRoutes> {
 	const { access, provider, roles } = settings;
 	// Each key holds what its route runs on, not the settings it came from: `provider` only picks
@@ -515,12 +538,17 @@ async function defaultRoutes(
 	const chat =
 		current?.chat.key === chatKey
 			? current.chat
-			: await chatRoute(settings, fixed, chatKey, current?.chat.snapshot);
+			: await chatRoute(settings, fixed, chatKey, current?.chat.snapshot?.() ?? restored.chat);
 	if (!fixed.coding) return { chat };
 	const coding =
 		current?.coding?.key === codingKey
 			? current.coding
-			: await codingRoute(settings, fixed, codingKey, current?.coding?.snapshot);
+			: await codingRoute(
+					settings,
+					fixed,
+					codingKey,
+					current?.coding?.snapshot?.() ?? restored.coding,
+				);
 	return { chat, coding };
 }
 
@@ -528,7 +556,7 @@ async function chatRoute(
 	{ access, provider, roles }: CheckedSettings,
 	{ workspace, logger }: FixedSettings,
 	key: string,
-	earlier: (() => ConversationSnapshot) | undefined,
+	restore: ConversationSnapshot | undefined,
 ): Promise<BuiltRoute<ConversationSnapshot>> {
 	const role = roles.chat;
 	const chatProvider = role?.provider ?? provider ?? 'anthropic';
@@ -558,7 +586,7 @@ async function chatRoute(
 		tools: await createFileTools(chatProvider, reading, { logger }),
 		workspace: reading,
 		logger,
-		...(earlier ? { restore: earlier() } : {}),
+		...(restore ? { restore } : {}),
 	});
 	return {
 		key,
@@ -571,7 +599,7 @@ async function codingRoute(
 	{ access, provider, roles }: CheckedSettings,
 	{ workspace, autoApprove, logger }: FixedSettings,
 	key: string,
-	earlier: (() => SessionSnapshot) | undefined,
+	restore: SessionSnapshot | undefined,
 ): Promise<BuiltRoute<SessionSnapshot>> {
 	const { planner, executor, reviewer } = roles;
 	const coding = {
@@ -597,7 +625,7 @@ async function codingRoute(
 	const agent: SessionAgent = await createLLMOrchestrator({
 		...coding,
 		workspace,
-		...(earlier ? { restore: earlier() } : {}),
+		...(restore ? { restore } : {}),
 	});
 	return {
 		key,

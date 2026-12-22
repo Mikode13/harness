@@ -508,23 +508,27 @@ await router.configure({ provider: 'openai' });
 
 #### Going on in a new process
 
-A router keeps its conversation in memory. Between runs, `snapshot()` gives it as plain JSON, a
-`RoutingSnapshot`, and the `restore` of `createRouter` or `createDefaultRouter` goes on from it,
-so a consumer can build a router for each request and get the decisions one long-lived router
+A router keeps its conversation in memory. Between runs, `snapshot()` gives it as plain JSON, and
+the `restore` of the factory that built it, `createRouter` or `createDefaultRouter`, goes on from
+it, so a consumer can build a router for each request and get the decisions one long-lived router
 would have made. Without `restore`, a router starts an empty conversation, whatever session its
 runs name: a session's id never looks anything up. The harness stores nothing; where, and for
 how long, is yours. Here, in memory:
 
 ```ts
-import { createRouter, type RoutingSnapshot, type RunOptions } from '@mikode13/harness';
+import {
+	createDefaultRouter,
+	type RoutedConversationSnapshot,
+	type RunOptions,
+} from '@mikode13/harness';
 
 const conversations = new Map<string, string>();
 
 async function answer(conversation: string, request: string, options: RunOptions) {
 	const saved = conversations.get(conversation);
-	const router = createRouter({
-		routes,
-		...(saved ? { restore: JSON.parse(saved) as RoutingSnapshot } : {}),
+	const router = await createDefaultRouter({
+		workspace,
+		...(saved ? { restore: JSON.parse(saved) as RoutedConversationSnapshot } : {}),
 	});
 	try {
 		return await router.run(request, options);
@@ -534,7 +538,7 @@ async function answer(conversation: string, request: string, options: RunOptions
 }
 ```
 
-- It holds the router's session and the latest eight requests it routed, oldest first: each
+- `createRouter`'s is a `RoutingSnapshot`: the router's session and the latest eight requests it routed, oldest first: each
   with what its run answered, the route that ran it, and, for one that continued an earlier
   request, the request its job started with, even when that one has left the eight.
 - Take it once `run()` settles, also when it rejects: a request whose run failed is in it,
@@ -543,15 +547,20 @@ async function answer(conversation: string, request: string, options: RunOptions
 - The routes, the decider and the settings are those of the router that restores it. An earlier
   request may name a route that router does not have: it is history for the decider, and only the
   new router's routes can run. Restoring runs nothing again: no agent, no tool, no decision.
-- It does not hold what the agents of the routes keep. A `createLLMAgent` or a
-  `createLLMOrchestrator` you pass as a route is restored with its [own
-  snapshot](#saving-and-restoring-a-conversation). The `chat` and `coding` of
-  `createDefaultRouter` start conversations of their own, and a request that continues an earlier
-  one brings that one, with its answer.
-- **It can hold secrets**: an answer can quote the repository or a command's output. Store it as
-  you would those.
+- `createDefaultRouter`'s is a `RoutedConversationSnapshot`: that routing context, in `routing`,
+  and, in `routes`, the conversations of `chat` and `coding` on the model API, a [conversation
+  snapshot](#saving-and-restoring-a-conversation) and a [session
+  snapshot](#saving-and-restoring-a-composed-session) with all that those hold. The new router's
+  settings apply to them: they go on on whatever provider it gives them.
+- A conversation the new router has no use for is left behind, and its own snapshot does not hold
+  it: coding's with `coding: false`, and both on the Agent SDKs, whose routes start afresh. There, a
+  request that continues an earlier one still brings that one, with its answer.
+- What the agents of your own routes keep is in neither: restore a `createLLMAgent` or a
+  `createLLMOrchestrator` you pass as a route with its own snapshot.
+- **It can hold secrets**: an answer can quote the repository or a command's output, and the
+  conversations of the default routes hold the files they read. Store it as you would those.
 - One that is not whole throws `InvalidSnapshotError`, and one of a version this release does not
-  restore `UnsupportedSnapshotVersionError`, before any request is judged.
+  restore `UnsupportedSnapshotVersionError`, before any route is built or request judged.
 
 ### Validating factory options
 

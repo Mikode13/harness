@@ -3842,10 +3842,12 @@ may run on. Automatic fallback to another provider is out of scope.
 
 ## A router's conversation is taken and restored as a snapshot
 
-**Decision:** `createRouter` and `createDefaultRouter` return a `RoutingAgent`, whose `snapshot()`
-gives the routing context between runs as versioned plain JSON, a `RoutingSnapshot`, and both
-take it in `restore`. It holds what the next decision reads: the router's session and the latest
-eight requests it routed, each with its answer, its route and the request its job started with.
+**Decision:** `createRouter` returns a `RoutingAgent`, whose `snapshot()` gives the routing
+context between runs as versioned plain JSON, a `RoutingSnapshot`, which its `restore` takes. It
+holds what the next decision reads: the router's session and the latest eight requests it routed,
+each with its answer, its route and the request its job started with. `createDefaultRouter` does
+the same with a `RoutedConversationSnapshot`, a format of its own that composes that one with the
+conversations of `chat` and `coding`, on the model API, since the router builds those agents.
 The routes, the decider and the execution settings are always those of the router that restores
 it. Without `restore`, a router starts empty, whatever session its runs name.
 
@@ -3868,6 +3870,11 @@ the response were checked first, and they do not hold enough to build the contex
   change `runRecordVersion`.
 - **The consumer passes `RoutedExchange`s.** Not chosen: they do not hold the job, and without a
   version an incompatible one is not told apart.
+- **The routing context alone from `createDefaultRouter` too.** Proposed first, as #202 asks for no
+  more. Not chosen by the maintainer: the consumer cannot reach the agents the router builds, so in a
+  router built for each request `chat` would remember only the request it continues.
+- **The default routes' conversations as optional fields of `RoutingSnapshot`.** Not chosen: one
+  type for both routers would let `createRouter` take conversations it has no route for.
 - **A storage port, or a lookup by session.** Not chosen: the harness stores nothing, and a
   session can outlive its active conversation.
 
@@ -3877,6 +3884,10 @@ the response were checked first, and they do not hold enough to build the contex
 - A consumer stores the snapshot once `run()` settles, also when it rejects. A process that dies
   in a run leaves the last one stored, without that run.
 - The snapshot has the whole answers, as the router keeps them, not cut as Jev is sent them.
-- The conversations of the routes' agents are not in it. A consumer that builds its own routes
-  restores each with its own snapshot; the default routes' cannot be taken yet, so in a router
-  built for each request `chat` remembers only what the request it continues brings.
+- A default router's snapshot grows with its conversations, which hold the files their agents
+  read and the output of their commands, and is to be stored as those would be.
+- A conversation the new router has no use for, on the Agent SDKs or of a coding route left out, is
+  dropped, as a router that moves to the Agent SDKs drops it. Carrying one over there is
+  [#212](https://github.com/Mikode13/harness/issues/212).
+- What the agents of the consumer's own routes keep is not in it: the consumer built them, and
+  restores each with its own snapshot.
