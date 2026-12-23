@@ -41,7 +41,7 @@ the same failure.
 
 ```sh
 pnpm run evals -- --runs 3                     # every task, 3 runs each, the default roles
-pnpm run evals -- --task complex --profile anthropic
+pnpm run evals -- --task event-log --profile anthropic
 pnpm run evals -- --task bugfix --path agent --model anthropic:sonnet:high
 pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
 pnpm run evals -- --task session --path agent --model anthropic:sonnet:high --efforts low,high,low
@@ -63,13 +63,16 @@ call. Delete them when done.
 
 | Task            | Kind   | What it measures                                                                                                                                                    | Cost              |
 | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `complex`       | task   | An event log over an asynchronous storage: numbering without gaps, idempotent appends, failed writes, restart and following. Design, concurrency and failure paths. | A few dollars     |
+| `event-log`     | task   | An event log over an asynchronous storage: numbering without gaps, idempotent appends, failed writes, restart and following. Design, concurrency and failure paths. | A few dollars     |
 | `bugfix`        | task   | A reported bug one line from its symptom: search, read, a small fix and a regression test.                                                                          | Cents             |
 | `strict-lint`   | task   | Code whose tests pass but that fails `tsc` and the strict lint: the command loop that cost most in October.                                                         | Cents             |
 | `big-docs`      | task   | A list endpoint whose rules are in one section of a 50 KB handbook, beside a deprecated look-alike: whether the agents search, or carry the handbook in every call. | Cents to a dollar |
 | `session`       | task   | Three prompts that build on each other, six minutes apart, the session saved and restored between them: what a person's pauses cost through the cache.              | Cents, 15 minutes |
-| `plan`          | plan   | The planner alone on `complex`: the run stops when it asks to carry out its plan, and the judges check the plan against what it must cover.                         | Cents             |
+| `plan`          | plan   | The planner alone on `event-log`: the run stops when it asks to carry out its plan, and the judges check the plan against what it must cover.                       | Cents             |
 | `review-seeded` | review | The reviewer alone on four versions of one change: one correct, three with a bug the visible tests miss.                                                            | Cents             |
+
+`event-log` was called `complex` until 2026-12-23, and `docs/decisions.md` and `docs/learnings.md`
+hold measurements under that name. The evals still read results saved under it, as `event-log`'s.
 
 The kinds:
 
@@ -104,7 +107,7 @@ of a policy does not depend on an estimate:
 | -------------- | ------------------------------------------ |
 | `simple`       | `bugfix`, `strict-lint`, each of `session` |
 | `complex`      | `big-docs`, `review-seeded`                |
-| `very_complex` | `complex`, `plan`                          |
+| `very_complex` | `event-log`, `plan`                        |
 
 No task is `trivial`, but a policy for `simple` below the role's effort needs one for it too: left
 out, it would keep the role's higher effort, and a policy whose effort falls is refused. Every run is given its complexity, with a policy or without, which changes
@@ -153,7 +156,7 @@ judge sees the request, the rubric and the diff, never which configuration made 
   The clean change tests every point of its request, as its plan's done criterion asks; each
   change with a bug has the same tests but one, weakened so that it misses the bug.
 
-**The agents' own tests**, for `complex`: its mutants are the reference with one bug each,
+**The agents' own tests**, for `event-log`: its mutants are the reference with one bug each,
 swapped in for `src/eventLog.ts` one at a time and run against the tests the agents wrote. The
 share of mutants they catch is how well those tests catch bugs. Only the tests that pass both on
 the agents' own file and on the reference's, which every mutant copies, judge: a test of what
@@ -199,15 +202,15 @@ measure, such as quality when the judges failed, moves only with three values a 
 
 ## Which eval proves which change
 
-| Change                                      | How to measure it                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What the workflow buys over one agent       | `bugfix` and `complex` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`.                                                                                                                                                                                                                                  |
-| A role on a cheaper model                   | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `complex`, since a plan can cover the checklist and still leave the executor more to do.                                                                                                                                                                                                                                                                                                  |
-| The cache across a person's pause (#185)    | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.                                                                                                                                                                                                                                             |
-| An hour-long cache (#185)                   | Each measurement with and without `--cache-lifetime 1h`, or `--cache-lifetime reviewer=1h` for one role, on Anthropic: `session` as it is, where pauses pass five minutes, and `session --pause-minutes 0`, where they do not, so what the longer write costs a quick session shows too; then `complex`, whose reviewer waits for the executor. Measured on 2026-12-16: the reviewer's cache held between rounds with five minutes, so an hour only made its writes dearer. |
-| Changing the effort mid-conversation (#201) | `session --path agent --pause-minutes 0` with `--efforts`, such as `low,high,low`, against the same efforts all alike, such as `high,high,high`, on one model: the agent is built again before each prompt in both, so what differs is the change of effort, and the second and third prompts show what it costs through the cache. On each provider.                                                                                                                       |
-| Effort by complexity (#201)                 | Three measurements of every task on the same roles: as they are; with `--effort-policy trivial:low,simple:medium,complex:high,very_complex:xhigh`; and at a fixed high effort, `--effort-policy trivial:high,simple:high,complex:high,very_complex:high`. Compare the policy with each of the other two: cost and time per accepted solution, quality and, from `evals:roles`, each role's rounds.                                                                          |
-| The router (#17)                            | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.                                                                                                                                                                                                                                              |
+| Change                                      | How to measure it                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What the workflow buys over one agent       | `bugfix` and `event-log` on both paths, every role and the agent on one model first, as `--path workflow --model …` against `--path agent --model …`, so a difference is the coordination's. Then vary one role's model alone with `--role`.                                                                                                                                                                                                                                  |
+| A role on a cheaper model                   | The reviewer: `review-seeded` with `--role reviewer=…`. The planner: `plan`, then `event-log`, since a plan can cover the checklist and still leave the executor more to do.                                                                                                                                                                                                                                                                                                  |
+| The cache across a person's pause (#185)    | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.                                                                                                                                                                                                                                               |
+| An hour-long cache (#185)                   | Each measurement with and without `--cache-lifetime 1h`, or `--cache-lifetime reviewer=1h` for one role, on Anthropic: `session` as it is, where pauses pass five minutes, and `session --pause-minutes 0`, where they do not, so what the longer write costs a quick session shows too; then `event-log`, whose reviewer waits for the executor. Measured on 2026-12-16: the reviewer's cache held between rounds with five minutes, so an hour only made its writes dearer. |
+| Changing the effort mid-conversation (#201) | `session --path agent --pause-minutes 0` with `--efforts`, such as `low,high,low`, against the same efforts all alike, such as `high,high,high`, on one model: the agent is built again before each prompt in both, so what differs is the change of effort, and the second and third prompts show what it costs through the cache. On each provider.                                                                                                                         |
+| Effort by complexity (#201)                 | Three measurements of every task on the same roles: as they are; with `--effort-policy trivial:low,simple:medium,complex:high,very_complex:xhigh`; and at a fixed high effort, `--effort-policy trivial:high,simple:high,complex:high,very_complex:high`. Compare the policy with each of the other two: cost and time per accepted solution, quality and, from `evals:roles`, each role's rounds.                                                                            |
+| The router (#17)                            | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `event-log` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.                                                                                                                                                                                                                                              |
 
 The harness's `Tokens` counts cache writes of every lifetime in one field. The evals price a
 role's writes by the lifetime it was given: a role kept for an hour has its steps under
@@ -249,7 +252,7 @@ accept the route. Each line shows the decision, its confidence and its
 seconds, and, for a case with earlier requests, how likely the decider found each one and a new
 request, which calibrating the thresholds at which the router asks takes. `router.json` keeps
 every judgement. A case whose decision fails counts
-as wrong, and is kept with its error. The results go to `evals/results/<time>-router/router.json`. Running `bugfix` and `complex` through the chosen route
+as wrong, and is kept with its error. The results go to `evals/results/<time>-router/router.json`. Running `bugfix` and `event-log` through the chosen route
 is still to come.
 
 ## A task's files

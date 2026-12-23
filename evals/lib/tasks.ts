@@ -93,12 +93,21 @@ export function taskNames(): string[] {
 		.sort();
 }
 
+// `complex` is also a task complexity, so the task that had that name took another.
+const renamed = new Map([['complex', 'event-log']]);
+
+/** The name a task has now, for one that an earlier measurement may hold under its old name. */
+export function currentTaskName(name: string): string {
+	return renamed.get(name) ?? name;
+}
+
 /**
- * The task `name`, from its `task.json`.
+ * The task `name`, or the one that had that name before, from its `task.json`.
  *
  * @throws {Error} naming what is wrong in it.
  */
-export function loadTask(name: string): Task {
+export function loadTask(given: string): Task {
+	const name = currentTaskName(given);
 	const directory = join(tasksDirectory, name);
 	const parsed = definition.safeParse(
 		JSON.parse(readFileSync(join(directory, 'task.json'), 'utf8')),

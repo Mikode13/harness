@@ -272,7 +272,7 @@
 		},
 		{
 			"id": "large-feature",
-			"why": "A feature across several files with its design: a route that writes; whether the workflow is worth it here is what the evals measure on complex.",
+			"why": "A feature across several files with its design: a route that writes; whether the workflow is worth it here is what the evals measure on event-log.",
 			"catalog": "coding",
 			"request": "Implementa el registro de eventos sobre el Storage de src/storage.ts: numeración sin huecos, altas idempotentes, escrituras que fallan, reinicio y suscripción, con sus tests.",
 			"expected": { "decision": "route", "routes": ["fix", "code-workflow"] },
