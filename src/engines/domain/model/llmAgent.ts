@@ -1436,7 +1436,10 @@ export class LLMAgent implements Agent {
 		seen.messages = () => [...this.conversation.contextAfter(after), ...runMessages];
 
 		try {
-			if (effort && complexity) emit({ type: 'effort', effort, complexity }, callback);
+			if (effort && complexity) {
+				emit({ type: 'effort', effort, complexity }, callback);
+				signal.throwIfAborted();
+			}
 			if (this.history) {
 				followed = await this.followHistory(this.history);
 				after = followed.turn;

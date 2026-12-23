@@ -236,6 +236,8 @@ export class CodexAgent implements Agent {
 				'Codex progress callback failed',
 			);
 		}
+		// The callback may have cancelled the run: no turn starts, and the effort does not rise.
+		signal.throwIfAborted();
 		if (effort !== this.threadEffort) {
 			this.thread = this.openThread(effort, this.thread.id ?? undefined);
 			this.threadEffort = effort;

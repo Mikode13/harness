@@ -331,6 +331,45 @@ describe('an agent on an Agent SDK', () => {
 		]);
 	});
 
+	it.each(['Claude Code', 'Codex', 'a model API'])(
+		'starts no turn on %s, and raises nothing, when the consumer cancels on the effort event',
+		async provider => {
+			const opened = codexSdk();
+			const client = new EffortClient('a', textResponse('never asked for'));
+			const options = { effortByComplexity: policy, logger };
+			const agent =
+				provider === 'Claude Code'
+					? new ClaudeAgent({ model: 'opus', ...options })
+					: provider === 'Codex'
+						? new CodexAgent({ model: 'gpt-5.6-luna', ...options })
+						: new LLMAgent({ llmClient: client, ...options });
+			const threads = opened.length;
+			const events: ProgressEvent[] = [];
+			const cancelledOnEffort = (complexity: TaskComplexity) => {
+				const controller = new AbortController();
+				return agent.run('Go', {
+					signal: controller.signal,
+					complexity,
+					onProgress: event => {
+						events.push(event);
+						controller.abort();
+					},
+				});
+			};
+
+			await expect(cancelledOnEffort('very_complex')).rejects.toMatchObject({ name: 'AbortError' });
+			await expect(cancelledOnEffort('trivial')).rejects.toMatchObject({ name: 'AbortError' });
+
+			expect(events).toEqual([
+				{ type: 'effort', effort: 'xhigh', complexity: 'very_complex' },
+				{ type: 'effort', effort: 'low', complexity: 'trivial' },
+			]);
+			expect(query).not.toHaveBeenCalled();
+			expect(opened).toHaveLength(threads);
+			expect(client.efforts).toEqual([]);
+		},
+	);
+
 	it('refuses an effort the provider or the model does not support when it is built', () => {
 		codexSdk();
 		const ultra = { very_complex: 'ultra' };

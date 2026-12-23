@@ -288,6 +288,8 @@ export class ClaudeAgent implements Agent {
 				'Claude progress callback failed',
 			);
 		}
+		// The callback may have cancelled the run: no turn starts, and the effort does not rise.
+		signal.throwIfAborted();
 		// Kept now, not once the run ends: Claude Code's session holds a turn that failed too.
 		this.effort.keep(effort);
 		let stream: Query;
