@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LLMAgent } from '../../src/engines/domain/model/llmAgent.ts';
 import { UnrecoverableError } from '../../src/index.ts';
-import { runPlan, runReview, runTask, type RunSettings } from '../lib/runners.ts';
+import {
+	runPlan,
+	runReview,
+	runTask,
+	type RunSettings,
+	withEffortPolicies,
+} from '../lib/runners.ts';
 import { failuresOf, summaryOf } from '../lib/summary.ts';
 import { loadTask } from '../lib/tasks.ts';
 import { removeWorkspace, stateDirectoryOf } from '../lib/workspace.ts';
@@ -189,6 +195,80 @@ describe('runTask on the agent path with an effort for each prompt', () => {
 		const sent = create.mock.calls.map(([request]) => request.input?.length ?? 0);
 		expect(sent).toEqual([...sent].sort((a, b) => a - b));
 		expect(new Set(sent).size).toBe(sent.length);
+	});
+});
+
+describe('a run with an effort policy', () => {
+	/** The effort of every call, by the role whose instructions open it. */
+	function callsByRole() {
+		const efforts: Record<string, Set<string | undefined>> = {};
+		const create = vi.fn((request: { instructions?: string; reasoning?: { effort?: string } }) => {
+			const role = /^You are the (\w+) agent/u.exec(request.instructions ?? '')?.[1] ?? 'agent';
+			(efforts[role] ??= new Set()).add(request.reasoning?.effort);
+			return Promise.resolve(says(doneAndApproved));
+		});
+		vi.mocked(OpenAI).mockImplementation(function () {
+			return { responses: { create } } as unknown as OpenAI;
+		});
+		return efforts;
+	}
+	const policed = (given: string[], path: RunSettings['path'] = 'workflow'): RunSettings => {
+		const roles = withEffortPolicies(given, { profile: 'openai', path });
+		return { ...settings(), path, ...(roles ? { roles } : {}), pauseMinutes: 0 };
+	};
+
+	it("runs each role at its effort for the task's complexity, and the summary says it", async () => {
+		const efforts = callsByRole();
+		const bugfix = loadTask('bugfix');
+		expect(bugfix.complexities).toEqual(['simple']);
+
+		const result = await runTask(
+			bugfix,
+			policed(['trivial:low,simple:low,very_complex:xhigh', 'reviewer=trivial:low,simple:medium']),
+		);
+		workspaces.push(result.workspace);
+
+		expect(efforts).toEqual({
+			planner: new Set(['low']),
+			executor: new Set(['low']),
+			reviewer: new Set(['medium']),
+		});
+		expect(summaryOf(result).efforts).toEqual([
+			{ planner: 'low', executor: 'low', reviewer: 'medium' },
+		]);
+	});
+
+	it('keeps the effort a prompt reached across the restarts of a session', async () => {
+		const efforts = callsByRole();
+		const session = {
+			...loadTask('session'),
+			complexities: ['simple', 'very_complex', 'simple'] as const,
+		};
+
+		const result = await runTask(
+			{ ...session, complexities: [...session.complexities] },
+			policed(['trivial:low,simple:low,very_complex:xhigh'], 'agent'),
+		);
+		workspaces.push(result.workspace);
+
+		expect(summaryOf(result).efforts).toEqual([
+			{ agent: 'low' },
+			{ agent: 'xhigh' },
+			{ agent: 'xhigh' },
+		]);
+		expect(efforts.agent).toEqual(new Set(['low', 'xhigh']));
+	});
+
+	it('follows it in the plan and review tasks too', async () => {
+		callsByRole();
+		const plan = await runPlan(loadTask('plan'), policed(['very_complex:xhigh']));
+		workspaces.push(plan.workspace);
+		expect(summaryOf(plan).efforts).toEqual([{ planner: 'xhigh' }]);
+
+		const task = { ...loadTask('review-seeded'), checks: [] };
+		const review = await runReview(task, policed(['trivial:low,simple:low,complex:low']));
+		const cases = Object.keys(task.review?.cases ?? {});
+		expect(summaryOf(review).efforts).toEqual(cases.map(() => ({ agent: 'low' })));
 	});
 });
 

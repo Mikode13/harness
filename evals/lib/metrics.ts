@@ -61,6 +61,8 @@ export interface RunMetrics {
 	 */
 	stages: Record<string, number>;
 	questions: number;
+	/** The reasoning effort each agent ran at, for a run given a complexity. */
+	efforts: Record<string, string>;
 	outcome: 'completed' | 'failed' | 'cancelled' | 'none';
 	/** The failure's message, for a run that failed. */
 	failure?: string;
@@ -117,6 +119,7 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 	const toolErrors: Record<string, number> = {};
 	const commands: Record<string, { runs: number; failed: number }> = {};
 	const stages: Record<string, number> = {};
+	const efforts: Record<string, string> = {};
 	const readers = new Map<string, Set<string>>();
 	const byModel: Record<string, Tokens> = {};
 	let unreportedSteps = 0;
@@ -187,6 +190,9 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 			case 'workflowStage':
 				plus(stages, event.stage);
 				return;
+			case 'effort':
+				efforts[agent] = event.effort;
+				return;
 			case 'subagent':
 				visit(event.event, `${agent}/${event.name}`);
 				return;
@@ -246,6 +252,7 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 		sharedReads: [...readers.values()].filter(seen => seen.size > 1).length,
 		stages,
 		questions,
+		efforts,
 		outcome,
 		...(failure === undefined ? {} : { failure }),
 	};

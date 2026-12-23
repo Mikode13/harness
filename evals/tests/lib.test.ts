@@ -27,6 +27,8 @@ import {
 	modelsOf,
 	rolesFromArguments,
 	type TaskResult,
+	withEffortPolicies,
+	rolesOf,
 } from '../lib/runners.ts';
 import { loadTask } from '../lib/tasks.ts';
 import {
@@ -462,6 +464,66 @@ describe('rolesFromArguments', () => {
 		['a role without its model', undefined, ['reviewer']],
 	])('refuses %s', (_, model, roles) => {
 		expect(() => rolesFromArguments(model, roles)).toThrow();
+	});
+});
+
+describe('withEffortPolicies', () => {
+	const workflow = { profile: 'default', path: 'workflow' } as const;
+
+	it('gives every role that runs the policy, then the role that is named its own', () => {
+		const roles = withEffortPolicies(
+			['very_complex:xhigh,simple:medium,trivial:medium', 'reviewer=trivial:low,simple:low'],
+			workflow,
+		);
+
+		// The profile's own providers, models and efforts stay.
+		const own = rolesOf(workflow);
+		const shared = { trivial: 'medium', simple: 'medium', very_complex: 'xhigh' };
+		expect(roles).toEqual({
+			planner: { ...own.planner, effortByComplexity: shared },
+			executor: { ...own.executor, effortByComplexity: shared },
+			reviewer: { ...own.reviewer, effortByComplexity: { trivial: 'low', simple: 'low' } },
+		});
+	});
+
+	it('keeps the roles as given without a policy, and only the agent runs on its path', () => {
+		const chosen = rolesFromArguments('openai:gpt-6-luna:high');
+		expect(withEffortPolicies([], workflow)).toBeUndefined();
+		expect(withEffortPolicies([], { ...workflow, ...(chosen ? { roles: chosen } : {}) })).toBe(
+			chosen,
+		);
+		const agent = withEffortPolicies(['trivial:low'], { profile: 'default', path: 'agent' });
+		expect(agent?.executor?.effortByComplexity).toEqual({ trivial: 'low' });
+		expect(agent?.planner).not.toHaveProperty('effortByComplexity');
+	});
+
+	it('records the same policy the same way, whatever its order', () => {
+		expect(JSON.stringify(withEffortPolicies(['trivial:low,very_complex:max'], workflow))).toBe(
+			JSON.stringify(withEffortPolicies(['very_complex:max,trivial:low'], workflow)),
+		);
+	});
+
+	it.each([
+		['no effort', 'simple', /"simple" is not complexity:effort/u],
+		['a complexity that does not exist', 'hard:max', /"hard" is not a complexity/u],
+		['one complexity twice', 'simple:low,simple:high', /gives simple twice/u],
+		['a role that does not exist', 'critic=simple:low', /names no role that runs/u],
+		['two equals signs', 'reviewer=simple=low', /is not complexity:effort/u],
+		['an effort its provider does not have', 'reviewer=simple:none', /not a reasoning effort/u],
+		['an effort that falls', 'simple:xhigh,complex:low', /for the planner: .*lowers the effort/u],
+		[
+			'a simple effort below that of trivial, left out',
+			'simple:low',
+			/for trivial to "low" for simple/u,
+		],
+	])('refuses %s', (_, given, message) => {
+		expect(() => withEffortPolicies([given], workflow)).toThrow(message);
+	});
+
+	it('refuses a role the agent path never runs', () => {
+		expect(() =>
+			withEffortPolicies(['reviewer=simple:low'], { profile: 'default', path: 'agent' }),
+		).toThrow(/names no role that runs: executor/u);
 	});
 });
 

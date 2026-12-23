@@ -45,6 +45,7 @@ pnpm run evals -- --task complex --profile anthropic
 pnpm run evals -- --task bugfix --path agent --model anthropic:sonnet:high
 pnpm run evals -- --task review-seeded --role reviewer=anthropic:sonnet:high
 pnpm run evals -- --task session --path agent --model anthropic:sonnet:high --efforts low,high,low
+pnpm run evals -- --runs 3 --effort-policy trivial:low,simple:medium,complex:high,very_complex:xhigh
 pnpm run evals -- --task session --profile anthropic --cache-lifetime 1h
 pnpm run evals:compare -- evals/results/<before> evals/results/<after>
 pnpm run evals:compare -- evals/results/<before> evals/results/<again> vs evals/results/<after>
@@ -92,6 +93,22 @@ The roles run on the models of `--profile`, the three profiles `createLLMOrchest
 `--model provider:model:effort` puts every role, and the agent of `--path agent`, on one model;
 `--role role=provider:model:effort` puts one role on its own, after `--model`. Both go to
 `createLLMOrchestrator`'s `roles`, and each run is priced at the models it ran on.
+
+`--effort-policy complexity:effort,…` gives every role that runs an effort for tasks of each
+complexity, `effortByComplexity`, and `role=complexity:effort,…` gives one role its own. A
+complexity left out keeps the role's effort. Each prompt's complexity is in its task's
+`complexities`, judged by hand with the descriptions the router's decider is given, so a measurement
+of a policy does not depend on an estimate:
+
+| Complexity     | Tasks                                      |
+| -------------- | ------------------------------------------ |
+| `simple`       | `bugfix`, `strict-lint`, each of `session` |
+| `complex`      | `big-docs`, `review-seeded`                |
+| `very_complex` | `complex`, `plan`                          |
+
+No task is `trivial`, but a policy for `simple` below the role's effort needs one for it too: left
+out, it would keep the role's higher effort, and a policy whose effort falls is refused. Every run is given its complexity, with a policy or without, which changes
+nothing without one. Each run's `efforts` in the summary say what each agent ran at.
 
 ## What a run gives
 
@@ -189,6 +206,7 @@ measure, such as quality when the judges failed, moves only with three values a 
 | The cache across a person's pause (#185)    | `session` as it is, six minutes between prompts, against `session --pause-minutes 0`, the same session without pauses: what a pause costs, and what a new policy saves the user who comes back later and costs a quick session.                                                                                                                                                                                                                                             |
 | An hour-long cache (#185)                   | Each measurement with and without `--cache-lifetime 1h`, or `--cache-lifetime reviewer=1h` for one role, on Anthropic: `session` as it is, where pauses pass five minutes, and `session --pause-minutes 0`, where they do not, so what the longer write costs a quick session shows too; then `complex`, whose reviewer waits for the executor. Measured on 2026-12-16: the reviewer's cache held between rounds with five minutes, so an hour only made its writes dearer. |
 | Changing the effort mid-conversation (#201) | `session --path agent --pause-minutes 0` with `--efforts`, such as `low,high,low`, against the same efforts all alike, such as `high,high,high`, on one model: the agent is built again before each prompt in both, so what differs is the change of effort, and the second and third prompts show what it costs through the cache. On each provider.                                                                                                                       |
+| Effort by complexity (#201)                 | Three measurements of every task on the same roles: as they are; with `--effort-policy trivial:low,simple:medium,complex:high,very_complex:xhigh`; and at a fixed high effort, `--effort-policy trivial:high,simple:high,complex:high,very_complex:high`. Compare the policy with each of the other two: cost and time per accepted solution, quality and, from `evals:roles`, each role's rounds.                                                                          |
 | The router (#17)                            | Its golden cases, in `router/`: selection alone first, one call a case; then `bugfix` and `complex` end to end through the route it chose, against a fixed route and a route chosen by hand, its own cost and latency counted.                                                                                                                                                                                                                                              |
 
 The harness's `Tokens` counts cache writes of every lifetime in one field. The evals price a

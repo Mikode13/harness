@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { taskComplexities } from '../../src/index.ts';
 
 /** Where the tasks live, each in a folder of its own beside `_base`, which every repository starts from. */
 export const tasksDirectory = join(import.meta.dirname, '..', 'tasks');
@@ -32,6 +33,11 @@ const definition = z.strictObject({
 	overlays: z.array(z.string().min(1)).default([]),
 	/** Files of the task, one per prompt, sent in order to the same session. */
 	prompts: z.array(z.string().min(1)).min(1),
+	/**
+	 * How hard each prompt is, in order, judged by hand with the descriptions the router's decider
+	 * is given: the `complexity` of its run, which a role with an effort policy follows.
+	 */
+	complexities: z.array(z.enum(taskComplexities)).min(1),
 	/** Minutes to wait between two prompts, so a provider's cache expires as a user's pause lets it. */
 	pauseMinutes: z.number().nonnegative().default(0),
 	/** Between two prompts, the session is saved and restored in a fresh orchestrator. */
@@ -101,6 +107,9 @@ export function loadTask(name: string): Task {
 		throw new Error(`evals/tasks/${name}/task.json: ${parsed.error.message}`);
 	}
 	const task = { ...parsed.data, name, directory };
+	if (task.complexities.length !== task.prompts.length) {
+		throw new Error(`evals/tasks/${name}/task.json: "complexities" needs one for each prompt`);
+	}
 	if (task.kind === 'review' && task.review === undefined) {
 		throw new Error(`evals/tasks/${name}/task.json: a review task needs "review"`);
 	}
