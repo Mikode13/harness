@@ -1,4 +1,5 @@
 import { RecordingAgent } from '#src/agent/domain/recordingAgent';
+import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import type { ILogger } from '#src/shared/domain/logger';
 import { Logger } from '#src/shared/infrastructure/logger';
 import {
@@ -26,6 +27,14 @@ export interface CreateRouterOptions {
 	 */
 	decider?: RouteDecider;
 	/**
+	 * Has the default decider, Jev, also estimate how hard each request is, in the same call. The
+	 * route then runs with that `RunOptions.complexity`, which an agent with `effortByComplexity`
+	 * picks its reasoning effort from, and `AgentResponse.route` says it. A request that continues
+	 * an earlier one is at least as hard as that one was. Defaults to `false`. Refused beside a
+	 * `decider`, which gives an estimate, or not, by itself.
+	 */
+	estimateComplexity?: boolean;
+	/**
 	 * A snapshot a router's `snapshot()` took, parsed from the JSON it was stored as, to go on
 	 * from: the new router judges its next request against the same earlier ones, in the same
 	 * session. Without it, the router starts an empty conversation, whatever session its runs
@@ -45,7 +54,7 @@ export interface CreateRouterOptions {
  * a fresh router's `restore` goes on from.
  *
  * @throws {InvalidAgentConfigError} for no routes, a route with a blank name or description, one
- * named `none`, or two with one name.
+ * named `none`, or two with one name, and for `estimateComplexity` beside a `decider`.
  * @throws {InvalidSnapshotError} for a `restore` that is not a whole, valid snapshot, and
  * `UnsupportedSnapshotVersionError` for one of a version this release does not restore.
  */
@@ -58,18 +67,29 @@ export function createRouter({ restore, ...options }: CreateRouterOptions): Rout
  * The router `createRouter` returns, with the `RouterAgent` inside it, whose routes the default
  * router replaces between runs.
  *
- * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects.
+ * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects, or `estimateComplexity`
+ * beside a `decider`.
  */
 export function buildRouter({
 	routes,
-	decider = new JevRouteDecider(),
+	decider,
+	estimateComplexity = false,
 	earlier,
 	logger = new Logger(),
 }: Omit<CreateRouterOptions, 'restore'> & { earlier: RestoredRouting | undefined }): {
 	agent: RoutingAgent;
 	router: RouterAgent;
 } {
-	const router = new RouterAgent({ routes, decider, earlier });
+	if (decider && estimateComplexity) {
+		throw new InvalidAgentConfigError(
+			'estimateComplexity is for the default decider: a decider of your own returns `complexity` itself',
+		);
+	}
+	const router = new RouterAgent({
+		routes,
+		decider: decider ?? new JevRouteDecider({ estimateComplexity }),
+		earlier,
+	});
 	return { agent: new RecordingRoutingAgent(router, logger), router };
 }
 

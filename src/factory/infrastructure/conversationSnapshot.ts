@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { conversationFormat, conversationVersions } from '#src/agent/domain/snapshot';
 import type { RestoredConversation } from '#src/engines/domain/model/agentSnapshot';
 import { checkConversationState } from '#src/llm/domain/conversation';
+import { effortOrder } from '#src/shared/domain/effort';
 import type { Message, MessagePart } from '#src/llm/domain/message';
 import {
 	invalidSnapshot,
@@ -74,6 +75,9 @@ const snapshotSchema = z.strictObject({
 	context: z
 		.strictObject({ tokens: z.int().nonnegative(), source: z.string().optional() })
 		.optional(),
+	effort: z
+		.strictObject({ reached: z.enum(effortOrder), source: z.string().optional() })
+		.optional(),
 });
 
 /**
@@ -86,11 +90,8 @@ const snapshotSchema = z.strictObject({
  */
 export function readConversationSnapshot(value: unknown): RestoredConversation {
 	readEnvelope(value, kind);
-	const { session, initial, turns, currentTurn, seenRevision, history, context } = readContent(
-		value,
-		snapshotSchema,
-		kind,
-	);
+	const { session, initial, turns, currentTurn, seenRevision, history, context, effort } =
+		readContent(value, snapshotSchema, kind);
 	const conversation = {
 		initial,
 		turns,
@@ -104,5 +105,6 @@ export function readConversationSnapshot(value: unknown): RestoredConversation {
 		seenRevision,
 		...(history === undefined ? {} : { history }),
 		...(context ? { context } : {}),
+		...(effort ? { effort } : {}),
 	};
 }

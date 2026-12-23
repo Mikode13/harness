@@ -386,7 +386,7 @@ function classifyClaudeFailure(error: unknown, connected: boolean): Error {
 export class ClaudeLLMClient implements LLMClient {
 	private readonly client: Anthropic;
 	private readonly model: (typeof claudeModelIds)[ClaudeLLMModel];
-	private readonly reasoningEffort: ClaudeLLMReasoningEffort;
+	readonly reasoningEffort: ClaudeLLMReasoningEffort;
 	// Every cache mark of a call, so the hour-long one is never after a five-minute one, which
 	// the API refuses.
 	private readonly cacheMark: { type: 'ephemeral'; ttl?: '1h' };
@@ -415,12 +415,7 @@ export class ClaudeLLMClient implements LLMClient {
 				`"${model}" is not a Claude API model; expected one of: ${claudeLLMModels.join(', ')}`,
 			);
 		}
-		const effort = reasoningEffort ?? 'high';
-		if (!isOneOf(claudeLLMReasoningEfforts, effort)) {
-			throw new InvalidAgentConfigError(
-				`"${effort}" is not a Claude API reasoning effort; expected one of: ${claudeLLMReasoningEfforts.join(', ')}`,
-			);
-		}
+		const effort = this.checkEffort(reasoningEffort ?? 'high');
 		if (!isOneOf(cacheLifetimes, cacheLifetime)) {
 			throw new InvalidAgentConfigError(
 				`"${cacheLifetime}" is not a Claude cache lifetime; expected one of: ${cacheLifetimes.join(', ')}`,
@@ -447,6 +442,15 @@ export class ClaudeLLMClient implements LLMClient {
 		this.logger = logger;
 	}
 
+	checkEffort(effort: string): ClaudeLLMReasoningEffort {
+		if (!isOneOf(claudeLLMReasoningEfforts, effort)) {
+			throw new InvalidAgentConfigError(
+				`"${effort}" is not a Claude API reasoning effort; expected one of: ${claudeLLMReasoningEfforts.join(', ')}`,
+			);
+		}
+		return effort;
+	}
+
 	supportsNative(tool: NativeTool): boolean {
 		return tool === 'textEditor';
 	}
@@ -460,13 +464,11 @@ export class ClaudeLLMClient implements LLMClient {
 	}
 
 	async send(
-		{
-			context,
-			tools,
-			compactAt,
-		}: { context: Message[]; tools: ToolDefinition[]; compactAt?: number | 'now' | undefined },
+		{ context, tools, compactAt, reasoningEffort }: Parameters<LLMClient['send']>[0],
 		signal: AbortSignal,
 	): Promise<LLMResponse> {
+		const effort =
+			reasoningEffort === undefined ? this.reasoningEffort : this.checkEffort(reasoningEffort);
 		// Compacting now is compacting at the least threshold Anthropic takes, which a context
 		// too large for the model has long passed.
 		const trigger = compactAt === 'now' ? minCompactAt : compactAt;
@@ -499,7 +501,7 @@ export class ClaudeLLMClient implements LLMClient {
 					// Left out when empty, so a request without tools stays as it always was.
 					...(tools.length > 0 && { tools: tools.map(toClaudeTool) }),
 					thinking: { type: 'adaptive', display: 'summarized' },
-					output_config: { effort: this.reasoningEffort },
+					output_config: { effort },
 					// Anthropic caches only on request. This marks the last block, so the next call
 					// reads everything before it from the cache instead of paying for it again.
 					cache_control: this.cacheMark,

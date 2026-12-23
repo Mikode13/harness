@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { taskComplexities } from '#src/agent/domain/complexity';
 import type { RestoredRouting } from '#src/routing/domain/router';
 import { routingFormat, routingVersions } from '#src/routing/domain/routingSnapshot';
 import {
@@ -26,6 +27,7 @@ const snapshotSchema = z.strictObject({
 			answer: z.string(),
 			route: z.string().min(1),
 			job: z.string().optional(),
+			complexity: z.enum(taskComplexities).optional(),
 		}),
 	),
 });

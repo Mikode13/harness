@@ -4,6 +4,7 @@ import {
 	type Thread,
 	type ThreadEvent,
 	type ThreadItem,
+	type ThreadOptions,
 	type Usage,
 } from '@openai/codex-sdk';
 import {
@@ -30,6 +31,7 @@ import {
 } from '#src/shared/domain/providerFailure';
 import type { ILogger } from '#src/shared/domain/logger';
 import type { Tokens } from '#src/shared/domain/tokens';
+import { complexityOf, ConversationEffort } from '#src/agent/domain/complexity';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { isOneOf } from '#src/shared/domain/isOneOf';
@@ -111,8 +113,43 @@ function toTokens(usage: Usage): Tokens {
 	};
 }
 
+/** @throws {InvalidAgentConfigError} for an effort Codex does not support on `model`. */
+function supportedEffort(model: string, effort: string): CodexReasoningEffort {
+	if (!isOneOf(codexReasoningEfforts, effort)) {
+		throw new InvalidAgentConfigError(
+			`"${effort}" is not a Codex reasoning effort; expected one of: ${codexReasoningEfforts.join(', ')}`,
+		);
+	}
+	// The one per-model gap in Codex's catalog.
+	if (model === 'gpt-5.6-luna' && effort === 'ultra') {
+		throw new InvalidAgentConfigError(
+			'"gpt-5.6-luna" does not support the "ultra" reasoning effort',
+		);
+	}
+	return effort;
+}
+
+/**
+ * What the SDK opens. Its refusal is not recoverable, unlike a request's: a thread it refused to
+ * open at all is rejected configuration, and opening it again cannot fix it.
+ */
+function openedOrRejected<Opened>(open: () => Opened): Opened {
+	try {
+		return open();
+	} catch (error) {
+		throw new UnrecoverableError('Codex rejected the thread configuration', {
+			cause: describeFailure(error),
+		});
+	}
+}
+
 export class CodexAgent implements Agent {
+	private readonly sdk: Codex;
+	private readonly threadOptions: Omit<ThreadOptions, 'modelReasoningEffort'>;
 	private thread: Thread;
+	/** The effort `thread` was opened with. */
+	private threadEffort: CodexReasoningEffort;
+	private readonly effort: ConversationEffort<CodexReasoningEffort>;
 	private logger: ILogger;
 	private readonly session = newSession();
 	// Its thread goes on from one run to the next, so two at once would fork it.
@@ -125,12 +162,15 @@ export class CodexAgent implements Agent {
 		autoApprove = false,
 		readOnly = false,
 		reasoningEffort = 'high',
+		effortByComplexity,
 		logger,
 	}: {
 		model: string;
 		autoApprove?: boolean;
 		readOnly?: boolean;
 		reasoningEffort?: string;
+		/** See `CreateAgentOptions.effortByComplexity`. */
+		effortByComplexity?: unknown;
 		logger: ILogger;
 	}) {
 		// Checked before the SDK is involved: an unsupported value is the caller's mistake, not
@@ -140,40 +180,38 @@ export class CodexAgent implements Agent {
 				`"${model}" is not a Codex model; expected one of: ${codexModels.join(', ')}`,
 			);
 		}
-		if (!isOneOf(codexReasoningEfforts, reasoningEffort)) {
-			throw new InvalidAgentConfigError(
-				`"${reasoningEffort}" is not a Codex reasoning effort; expected one of: ${codexReasoningEfforts.join(', ')}`,
-			);
-		}
-		// The one per-model gap in Codex's catalog.
-		if (model === 'gpt-5.6-luna' && reasoningEffort === 'ultra') {
-			throw new InvalidAgentConfigError(
-				'"gpt-5.6-luna" does not support the "ultra" reasoning effort',
-			);
-		}
-
-		try {
-			const sdk = new Codex();
-			this.thread = sdk.startThread({
-				model,
-				modelReasoningEffort: reasoningEffort,
-				// Read-only wins over `autoApprove`: Codex's sandbox refuses every write, and with no
-				// one to ask, a command that would need approval is refused rather than run.
-				...(readOnly
-					? { approvalPolicy: 'never' as const, sandboxMode: 'read-only' as const }
-					: autoApprove
-						? { approvalPolicy: 'never' as const, sandboxMode: 'danger-full-access' as const }
-						: {}),
-			});
-		} catch (error) {
-			// Not recoverable, unlike a request: a thread the SDK refused to open at all is
-			// rejected configuration, and running the same constructor again cannot fix it.
-			throw new UnrecoverableError('Codex rejected the thread configuration', {
-				cause: describeFailure(error),
-			});
-		}
+		const check = (effort: string) => supportedEffort(model, effort);
+		this.threadEffort = check(reasoningEffort);
+		this.effort = new ConversationEffort({
+			configured: this.threadEffort,
+			policy: effortByComplexity,
+			check,
+		});
+		this.threadOptions = {
+			model,
+			// Read-only wins over `autoApprove`: Codex's sandbox refuses every write, and with no
+			// one to ask, a command that would need approval is refused rather than run.
+			...(readOnly
+				? { approvalPolicy: 'never' as const, sandboxMode: 'read-only' as const }
+				: autoApprove
+					? { approvalPolicy: 'never' as const, sandboxMode: 'danger-full-access' as const }
+					: {}),
+		};
+		this.sdk = openedOrRejected(() => new Codex());
+		this.thread = this.openThread(this.threadEffort);
 
 		this.logger = logger;
+	}
+
+	/**
+	 * A thread at `effort`: the conversation's own, once Codex gave it an id, or a new one. The SDK
+	 * sets a thread's effort only as it opens it.
+	 */
+	private openThread(effort: CodexReasoningEffort, id?: string): Thread {
+		const options = { ...this.threadOptions, modelReasoningEffort: effort };
+		return openedOrRejected(() =>
+			id === undefined ? this.sdk.startThread(options) : this.sdk.resumeThread(id, options),
+		);
 	}
 
 	/** @throws {RunInProgressError} when another run on it is still working. */
@@ -184,8 +222,28 @@ export class CodexAgent implements Agent {
 	private async runAlone(prompt: string, options: RunOptions): Promise<AgentResponse> {
 		const { signal, onProgress: callback = ignoreProgress } = options;
 		const session = sessionOf(options) ?? this.session;
+		const complexity = complexityOf(options);
+		const effort = this.effort.next(complexity);
 		const start = Date.now();
 		let turn: StreamedTurn;
+
+		if (complexity) {
+			treatErrors(
+				() => {
+					callback({ type: 'effort', effort, complexity });
+				},
+				classifyHostFailure,
+				'Codex progress callback failed',
+			);
+		}
+		// The callback may have cancelled the run: no turn starts, and the effort does not rise.
+		signal.throwIfAborted();
+		if (effort !== this.threadEffort) {
+			this.thread = this.openThread(effort, this.thread.id ?? undefined);
+			this.threadEffort = effort;
+		}
+		// Kept now, not once the run ends: Codex's thread holds a turn that failed too.
+		this.effort.keep(effort);
 
 		try {
 			turn = await this.thread.runStreamed(prompt, { signal });

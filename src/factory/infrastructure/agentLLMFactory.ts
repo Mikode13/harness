@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { Agent, AgentResponse, RunOptions } from '#src/agent/domain/agent';
+import type { EffortByComplexity } from '#src/agent/domain/complexity';
 import { RecordingAgent } from '#src/agent/domain/recordingAgent';
 import { newSession } from '#src/agent/domain/session';
 import {
@@ -141,6 +142,15 @@ export interface CreateLLMAgentOptions {
 	model?: AgentModel;
 	/** Defaults to `'high'`. The provider's client rejects an effort it does not support. */
 	reasoningEffort?: ReasoningEffort;
+	/**
+	 * The reasoning effort for a task of each complexity, such as `{ trivial: 'low', very_complex:
+	 * 'max' }`, for a run whose `RunOptions.complexity` says it; one left out keeps
+	 * `reasoningEffort`. Inside a conversation the effort only rises, since changing it makes the
+	 * provider cache the conversation again. A run without a complexity asks for
+	 * `reasoningEffort`. Refused when it holds an effort the provider does not support, or lowers
+	 * the effort as the complexity rises. Without it, every run has `reasoningEffort`.
+	 */
+	effortByComplexity?: EffortByComplexity<ReasoningEffort>;
 	/**
 	 * How long Anthropic keeps the agent's cached prompt after the last call that read it: `'5m'`,
 	 * the default, or `'1h'`, for an agent whose next call may come more than five minutes later,
@@ -646,6 +656,7 @@ function buildLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt,
 		tools,
@@ -662,6 +673,7 @@ function buildLLMAgent(
 	}: {
 		model?: AgentModel;
 		reasoningEffort?: ReasoningEffort;
+		effortByComplexity?: EffortByComplexity | undefined;
 		cacheLifetime?: CacheLifetime | undefined;
 		systemPrompt: string;
 		tools: AgentTool[];
@@ -699,6 +711,7 @@ function buildLLMAgent(
 		...(onTranscript ? { onTranscript } : {}),
 		...(writeRoots ? { writeRoots } : {}),
 		...(restore ? { restore } : {}),
+		...(effortByComplexity === undefined ? {} : { effortByComplexity }),
 		compactor: compactorFor(chosen, compactAt, compaction),
 	});
 	// LLMAgent records nothing from a failed call, so the original prompt is the whole story.
@@ -756,6 +769,7 @@ export function createLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt,
 		tools = [],
@@ -782,6 +796,7 @@ export function createLLMAgent(
 	const agent = buildLLMAgent(provider, {
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt: workspace
 			? withGuidance(systemPrompt, workspaceGuidance(workspace.roots))
@@ -1174,7 +1189,7 @@ export async function createLLMOrchestrator({
 			onTranscript: transcriptsOf('explorer'),
 		});
 	const reader = async (
-		{ provider, model, reasoningEffort }: Role,
+		{ provider, model, reasoningEffort, effortByComplexity }: Role,
 		role: CommandRole,
 		systemPrompt: string,
 	) =>
@@ -1182,6 +1197,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles[role] } : {}),
 			model,
 			reasoningEffort,
+			effortByComplexity,
 			cacheLifetime: lifetimes[role],
 			systemPrompt,
 			tools: [
@@ -1217,6 +1233,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles.executor } : {}),
 			model: executor.model,
 			reasoningEffort: executor.reasoningEffort,
+			effortByComplexity: executor.effortByComplexity,
 			cacheLifetime: lifetimes.executor,
 			systemPrompt: prompt(
 				'executor',

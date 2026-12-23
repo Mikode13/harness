@@ -21,6 +21,12 @@ import {
 	withRunContext,
 } from '#src/agent/domain/runContext';
 import {
+	complexityOf,
+	type ConversationEffort,
+	type EffortByComplexity,
+} from '#src/agent/domain/complexity';
+import type { Effort } from '#src/shared/domain/effort';
+import {
 	InvalidAgentConfigError,
 	RecoverableError,
 	UnrecoverableError,
@@ -85,6 +91,8 @@ import {
 	stop,
 	warnAt,
 } from './commandLoops.ts';
+import { callKey, describeCall, RepeatedCalls } from './repeatedCalls.ts';
+import { effortOf } from './conversationEffort.ts';
 import { BackgroundAgents, sentNote } from './backgroundAgents.ts';
 import { compactionOff, type Compactor, type RecentCompactor } from './compactor.ts';
 import {
@@ -211,53 +219,6 @@ function emit(event: ProgressEvent, callback: Callback): void {
 	);
 }
 
-/** `value` with the keys of every object sorted, so equal inputs serialize alike. */
-function canonical(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(canonical);
-	if (typeof value !== 'object' || value === null) return value;
-	return Object.fromEntries(
-		Object.entries(value)
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([key, inner]) => [key, canonical(inner)]),
-	);
-}
-
-/**
- * How many steps in a row have asked for exactly the same tool calls, with the same input. A
- * model that keeps asking is likely stuck: it already has what they return.
- */
-class RepeatedCalls {
-	private last: string | undefined;
-	private times = 0;
-
-	/** The user let the run go on: the count starts again. */
-	reset(): void {
-		this.times = 0;
-	}
-
-	count(calls: readonly ToolCallPart[]): number {
-		// Keys sorted at every level: the same input with its properties in another order is the
-		// same call. Arrays, and the order of the calls, keep theirs.
-		const key = JSON.stringify(calls.map(call => [call.name, canonical(call.input)]));
-		this.times = key === this.last ? this.times + 1 : 1;
-		this.last = key;
-		return this.times;
-	}
-}
-
-/** A call by its tool and input, its properties in any order. */
-function callKey(call: ToolCallPart): string {
-	return JSON.stringify([call.name, canonical(call.input)]);
-}
-
-// How a call the user is asked about is shown: its tool and input, cut short.
-const shownCallCharacters = 300;
-
-function describeCall(call: ToolCallPart): string {
-	const text = `${call.name} ${JSON.stringify(canonical(call.input))}`;
-	return text.length > shownCallCharacters ? `${text.slice(0, shownCallCharacters)}…` : text;
-}
-
 /** The result of a call the run stopped before. */
 function notRun(call: ToolCallPart): ToolResultPart {
 	return {
@@ -331,6 +292,8 @@ export class LLMAgent implements Agent {
 	// A restored agent starts with none: the files may have changed since.
 	private readonly reads = new ReadRegistry();
 	private readonly runs = new OneRunAtATime();
+	// The effort of each run; absent when the client takes none.
+	private readonly effort: ConversationEffort<Effort> | undefined;
 	// The session its runs belong to when their options name none.
 	private readonly session: Session;
 
@@ -346,6 +309,7 @@ export class LLMAgent implements Agent {
 		onTranscript,
 		writeRoots,
 		compactor = compactionOff,
+		effortByComplexity,
 		restore,
 	}: {
 		llmClient: LLMClient;
@@ -377,6 +341,8 @@ export class LLMAgent implements Agent {
 		writeRoots?: readonly string[];
 		/** How the context is compacted. Defaults to off: only a context that no longer fits is. */
 		compactor?: Compactor;
+		/** The effort of a run by its complexity. Without it, every run has the client's own. */
+		effortByComplexity?: EffortByComplexity;
 		/**
 		 * What a snapshot of an agent held, to go on from in place of `messages`: its conversation,
 		 * its session, and how far it followed the history. Its reads are not restored.
@@ -412,6 +378,7 @@ export class LLMAgent implements Agent {
 		if (restore?.context && restore.context.source === llmClient.providerDataSource) {
 			this.contextTokens = restore.context.tokens;
 		}
+		this.effort = effortOf(llmClient, effortByComplexity, restore);
 		this.maxSteps = maxSteps;
 		this.autoApprove = autoApprove;
 		this.logger = logger;
@@ -459,6 +426,7 @@ export class LLMAgent implements Agent {
 			seenRevision: this.seenRevision,
 			history: this.historyId,
 			contextTokens: this.contextTokens,
+			effort: this.effort?.reached,
 			source: this.llmClient.providerDataSource,
 		});
 	}
@@ -594,7 +562,12 @@ export class LLMAgent implements Agent {
 		compactor: RecentCompactor,
 		runMessages: Message[],
 		after: number | undefined,
-		options: { signal: AbortSignal; tools: ToolDefinition[]; outgrown: boolean },
+		options: {
+			signal: AbortSignal;
+			tools: ToolDefinition[];
+			effort: Effort | undefined;
+			outgrown: boolean;
+		},
 	): Promise<CompactionOutcome> {
 		// The run's messages are not copied, so its prompt is found where it is.
 		const context = compactedContext([...this.conversation.contextAfter(after), ...runMessages]);
@@ -703,12 +676,14 @@ export class LLMAgent implements Agent {
 			context,
 			signal,
 			tools,
+			effort,
 			outgrown,
 			endsRun,
 		}: {
 			context: Message[];
 			signal: AbortSignal;
 			tools: ToolDefinition[];
+			effort: Effort | undefined;
 			outgrown: boolean;
 			endsRun: boolean;
 		},
@@ -719,7 +694,8 @@ export class LLMAgent implements Agent {
 
 		let response: LLMResponse;
 		try {
-			response = await this.llmClient.send(request, signal);
+			// At the run's effort, or the provider could not read the context from its cache.
+			response = await this.llmClient.send({ ...request, reasoningEffort: effort }, signal);
 		} catch (error) {
 			if (isAbortError(error)) throw error;
 			const failure = classifyProviderFailure(error, 'The context summary failed');
@@ -732,6 +708,7 @@ export class LLMAgent implements Agent {
 						context,
 						signal,
 						tools,
+						effort,
 						outgrown: true,
 						endsRun,
 					});
@@ -788,12 +765,14 @@ export class LLMAgent implements Agent {
 			step,
 			callback,
 			tools,
+			effort,
 			compactAt,
 		}: {
 			signal: AbortSignal;
 			step: number;
 			callback: Callback;
 			tools: ToolDefinition[];
+			effort: Effort | undefined;
 			compactAt: number | 'now' | undefined;
 		},
 	): Promise<{ response: LLMResponse; context: Message[] }> {
@@ -804,7 +783,10 @@ export class LLMAgent implements Agent {
 		]);
 		let response: LLMResponse;
 		try {
-			response = await this.llmClient.send({ context, tools, compactAt }, signal);
+			response = await this.llmClient.send(
+				{ context, tools, compactAt, reasoningEffort: effort },
+				signal,
+			);
 		} catch (error) {
 			const failure = classifyProviderFailure(error, 'The LLM call failed');
 			// A client turns some answers into errors, such as a stop at the context window. The
@@ -1404,6 +1386,8 @@ export class LLMAgent implements Agent {
 		seen: Seen,
 	): Promise<AgentResponse> {
 		const { signal, onProgress: callback = ignoreProgress } = options;
+		const complexity = complexityOf(options);
+		const effort = this.effort?.next(complexity);
 		const delegation = delegationOf(options);
 		const author = authorOf(options);
 		// A tool narrates through this without ever failing: a failing callback would reach
@@ -1452,6 +1436,10 @@ export class LLMAgent implements Agent {
 		seen.messages = () => [...this.conversation.contextAfter(after), ...runMessages];
 
 		try {
+			if (effort && complexity) {
+				emit({ type: 'effort', effort, complexity }, callback);
+				signal.throwIfAborted();
+			}
 			if (this.history) {
 				followed = await this.followHistory(this.history);
 				after = followed.turn;
@@ -1511,6 +1499,7 @@ export class LLMAgent implements Agent {
 				reads.commit();
 				if (followed) this.seenRevision = followed.latestRevision;
 				this.contextTokens = contextTokens;
+				if (effort) this.effort?.keep(effort);
 			};
 			// A run kept although it failed stops its agents first, and tells the next run what
 			// became of each one, which would otherwise wait for answers that never come.
@@ -1544,6 +1533,7 @@ export class LLMAgent implements Agent {
 					const compaction = await this.compactHarness(compactor, runMessages, after, {
 						signal,
 						tools,
+						effort,
 						outgrown,
 					});
 					tokens = addTokens(tokens, compaction.usage);
@@ -1578,6 +1568,7 @@ export class LLMAgent implements Agent {
 						step,
 						callback,
 						tools,
+						effort,
 						// The harness's own compactor leaves the provider's off.
 						compactAt: compactor.by === 'harness' ? undefined : outgrown ? 'now' : compactor.at,
 					});

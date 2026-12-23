@@ -433,6 +433,13 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
   sum to 1 within 0.005 per value, the most that rounding each to two decimals moves the total.
   Invalid scores end the run with an `UnrecoverableError`.
+- `estimateComplexity: true` has Jev also estimate how hard each request is, in the same call.
+  The router takes the likeliest complexity, or the hardest of those within 0.075 of it, and at
+  least that of the request it continues, so "yes, go on" after a migration is as hard as the
+  migration. The route runs with it as its `complexity`, unless the run's options give one, which
+  wins. `route.complexity` in the response has the `estimate` and the `effective` one. It is off by
+  default, and never changes which route runs. A custom decider returns `complexity`, a
+  probability for each of the four, or leaves it out.
 
 #### The routes every conversation starts from
 
@@ -466,7 +473,8 @@ const router = await createDefaultRouter({
 - `roles` sets the provider, model and reasoning effort of `chat`, `planner`, `executor` and
   `reviewer`, each it names, with the models of `createLLMAgent` on the model API and of
   `createAgent` on the Agent SDK. With `provider`, a role on the other provider is refused, so
-  `provider` keeps every default route on one provider.
+  `provider` keeps every default route on one provider. A role's `effortByComplexity` picks its
+  effort from the request's complexity, which `estimateComplexity: true` has the router estimate.
 - `autoApprove` reaches only coding. On the model API it approves the edits the workspace
   already allows and runs no command; on the Agent SDKs it is their permission bypass, Codex's
   `danger-full-access` and Claude's `bypassPermissions`.
@@ -625,6 +633,41 @@ reasoning effort the chosen provider does not support throws
 `InvalidAgentConfigError` when the agent is built. Building a Codex agent throws
 `UnrecoverableError` if the Codex CLI binary cannot be found, which happens when
 optional dependencies were skipped at install time.
+
+### Reasoning effort by task complexity
+
+`effortByComplexity` gives an agent an effort for tasks of each complexity: `trivial`, `simple`,
+`complex` and `very_complex`. `RunOptions.complexity` says how hard a run's task is:
+
+```ts
+const agent = createLLMAgent('anthropic', {
+	model: 'sonnet',
+	reasoningEffort: 'high',
+	effortByComplexity: { trivial: 'low', simple: 'medium', very_complex: 'xhigh' },
+	systemPrompt: 'You help with this project.',
+});
+
+await agent.run('Fix the typo in the title.', { signal, complexity: 'trivial' });
+```
+
+- `createAgent` and `createLLMAgent` take it, and so does each role in `roles`. Without it, every
+  run has the configured effort.
+- A complexity left out, as `complex` above, keeps `reasoningEffort`. So does a run with no
+  `complexity`.
+- **Inside a conversation the effort only rises.** Another effort makes the provider write the
+  conversation to its cache again, which costs more than a lower effort saves. A trivial request
+  after a very complex one keeps the higher effort. A snapshot holds the effort reached, and an
+  agent restored on the same provider goes on from it. A conversation that ran there without
+  `effortByComplexity` goes on from the `reasoningEffort` of the agent that restores it.
+- An effort the provider does not support, or a policy that lowers the effort as the complexity
+  rises, throws `InvalidAgentConfigError` when the agent is built.
+- `complexity` reaches every role of an orchestrator and every stage of a workflow, but not the
+  agents another agent's tool starts.
+- A run given a `complexity` narrates an `effort` event as each agent starts, with the effort it
+  uses, policy or not, so you can see what a policy would act on before you set one.
+
+A router can estimate the complexity for you: see
+[Routing a request](#routing-a-request-to-an-agent-or-a-workflow).
 
 ### Authentication
 

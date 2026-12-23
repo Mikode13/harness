@@ -31,6 +31,7 @@ import {
 } from '#src/shared/domain/providerFailure';
 import type { ILogger } from '#src/shared/domain/logger';
 import type { Tokens } from '#src/shared/domain/tokens';
+import { complexityOf, ConversationEffort } from '#src/agent/domain/complexity';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { isOneOf } from '#src/shared/domain/isOneOf';
@@ -205,6 +206,16 @@ function describeCompletedTool(
 	return undefined;
 }
 
+/** @throws {InvalidAgentConfigError} for an effort Claude does not support. */
+function supportedEffort(effort: string): ClaudeReasoningEffort {
+	if (!isOneOf(claudeReasoningEfforts, effort)) {
+		throw new InvalidAgentConfigError(
+			`"${effort}" is not a Claude reasoning effort; expected one of: ${claudeReasoningEfforts.join(', ')}`,
+		);
+	}
+	return effort;
+}
+
 /** The built-in tools a read-only agent is given: those that find and read files. */
 const readOnlyTools = ['Read', 'Glob', 'Grep'] as const;
 
@@ -212,7 +223,7 @@ export class ClaudeAgent implements Agent {
 	private model: ClaudeModel;
 	private autoApprove: boolean;
 	private readOnly: boolean;
-	private reasoningEffort: ClaudeReasoningEffort;
+	private readonly effort: ConversationEffort<ClaudeReasoningEffort>;
 	// The SDK's own session, which its runs resume; not the consumer's `Session`.
 	private providerSessionId?: string;
 	private readonly session = newSession();
@@ -227,12 +238,15 @@ export class ClaudeAgent implements Agent {
 		autoApprove = false,
 		readOnly = false,
 		reasoningEffort = 'high',
+		effortByComplexity,
 		logger,
 	}: {
 		model: string;
 		autoApprove?: boolean;
 		readOnly?: boolean;
 		reasoningEffort?: string;
+		/** See `CreateAgentOptions.effortByComplexity`. */
+		effortByComplexity?: unknown;
 		logger: ILogger;
 	}) {
 		if (!isOneOf(claudeModels, model)) {
@@ -240,16 +254,15 @@ export class ClaudeAgent implements Agent {
 				`"${model}" is not a Claude model; expected one of: ${claudeModels.join(', ')}`,
 			);
 		}
-		if (!isOneOf(claudeReasoningEfforts, reasoningEffort)) {
-			throw new InvalidAgentConfigError(
-				`"${reasoningEffort}" is not a Claude reasoning effort; expected one of: ${claudeReasoningEfforts.join(', ')}`,
-			);
-		}
 
 		this.model = model;
 		this.autoApprove = autoApprove;
 		this.readOnly = readOnly;
-		this.reasoningEffort = reasoningEffort;
+		this.effort = new ConversationEffort({
+			configured: supportedEffort(reasoningEffort),
+			policy: effortByComplexity,
+			check: supportedEffort,
+		});
 		this.logger = logger;
 	}
 
@@ -262,15 +275,30 @@ export class ClaudeAgent implements Agent {
 		const { signal, onProgress: callback = ignoreProgress } = options;
 		const session = sessionOf(options) ?? this.session;
 		signal.throwIfAborted();
+		const complexity = complexityOf(options);
+		const effort = this.effort.next(complexity);
 		const start = Date.now();
 
+		if (complexity) {
+			treatErrors(
+				() => {
+					callback({ type: 'effort', effort, complexity });
+				},
+				classifyHostFailure,
+				'Claude progress callback failed',
+			);
+		}
+		// The callback may have cancelled the run: no turn starts, and the effort does not rise.
+		signal.throwIfAborted();
+		// Kept now, not once the run ends: Claude Code's session holds a turn that failed too.
+		this.effort.keep(effort);
 		let stream: Query;
 
 		try {
 			stream = query({
 				prompt,
 				options: {
-					effort: this.reasoningEffort,
+					effort,
 					model: claudeModelIds[this.model],
 					cwd: process.cwd(),
 					resume: this.providerSessionId,

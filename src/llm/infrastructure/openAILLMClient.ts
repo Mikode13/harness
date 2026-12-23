@@ -355,7 +355,7 @@ function classifyOpenAIFailure(error: unknown): Error {
 export class OpenAILLMClient implements LLMClient {
 	private readonly client: OpenAI;
 	private readonly model: OpenAIModel;
-	private readonly reasoningEffort: OpenAIReasoningEffort;
+	readonly reasoningEffort: OpenAIReasoningEffort;
 	readonly systemPrompt: string;
 	readonly providerDataSource = openAISource;
 	private readonly logger: ILogger;
@@ -378,11 +378,7 @@ export class OpenAILLMClient implements LLMClient {
 				`"${model}" is not an OpenAI model; expected one of: ${openAIModels.join(', ')}`,
 			);
 		}
-		if (!isOneOf(openAIReasoningEfforts, reasoningEffort)) {
-			throw new InvalidAgentConfigError(
-				`"${reasoningEffort}" is not an OpenAI reasoning effort; expected one of: ${openAIReasoningEfforts.join(', ')}`,
-			);
-		}
+		const effort = this.checkEffort(reasoningEffort);
 		try {
 			// The SDK's default retries stay on: they back off and honour `Retry-After`, which
 			// `RetryingAgent` does not. See "The provider SDKs keep their transport retries" in decisions.md.
@@ -395,9 +391,18 @@ export class OpenAILLMClient implements LLMClient {
 		}
 
 		this.model = model;
-		this.reasoningEffort = reasoningEffort;
+		this.reasoningEffort = effort;
 		this.systemPrompt = systemPrompt;
 		this.logger = logger;
+	}
+
+	checkEffort(effort: string): OpenAIReasoningEffort {
+		if (!isOneOf(openAIReasoningEfforts, effort)) {
+			throw new InvalidAgentConfigError(
+				`"${effort}" is not an OpenAI reasoning effort; expected one of: ${openAIReasoningEfforts.join(', ')}`,
+			);
+		}
+		return effort;
 	}
 
 	supportsNative(tool: NativeTool): boolean {
@@ -413,13 +418,11 @@ export class OpenAILLMClient implements LLMClient {
 	}
 
 	async send(
-		{
-			context,
-			tools,
-			compactAt,
-		}: { context: Message[]; tools: ToolDefinition[]; compactAt?: number | 'now' | undefined },
+		{ context, tools, compactAt, reasoningEffort }: Parameters<LLMClient['send']>[0],
 		signal: AbortSignal,
 	): Promise<LLMResponse> {
+		const effort =
+			reasoningEffort === undefined ? this.reasoningEffort : this.checkEffort(reasoningEffort);
 		const threshold = compactAt === 'now' ? compactNowAt : compactAt;
 		let response: Response;
 		const applyPatch = applyPatchName(tools);
@@ -440,7 +443,7 @@ export class OpenAILLMClient implements LLMClient {
 						context_management: [{ type: 'compaction', compact_threshold: threshold }],
 					}),
 					store: false,
-					reasoning: { effort: this.reasoningEffort, summary: 'concise' },
+					reasoning: { effort, summary: 'concise' },
 					// With `store: false` this is the only way to send the reasoning back.
 					include: ['reasoning.encrypted_content'],
 				},

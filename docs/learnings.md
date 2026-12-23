@@ -997,3 +997,37 @@ six-minute pauses and with `--pause-minutes 0`, each with and without `--cache-l
   does not cause.
 - **What changed:** nothing in the harness: no role waits five minutes inside a run of these
   tasks, so none is given an hour by default.
+
+## The measurement of changing the effort mid-conversation (2026-12-22)
+
+The maintainer measured, for
+[#201](https://github.com/Mikode13/harness/issues/201), what a change of reasoning effort inside a
+conversation costs through the cache, at `6016074`: `session` on the `agent` path without pauses or
+judges, five runs of each, with `--efforts low,high,low` and with `high,high,high`, on Claude Sonnet
+5.5 and on GPT-6 Luna. The results are in
+`evals/results/2026-12-22T02-00-17-995Z-default-agent` to
+`evals/results/2026-12-22T02-25-12-772Z-default-agent`. All twenty sessions were accepted.
+
+Means per session:
+
+| Model  | Efforts          | Cost    | Written to the cache | Output |
+| ------ | ---------------- | ------- | -------------------- | ------ |
+| Sonnet | low, high, low   | $0.290  | 52.4k                | 12.8k  |
+| Sonnet | high, high, high | $0.269  | 34.9k                | 14.9k  |
+| Luna   | low, high, low   | $0.0076 | 28.7k                | 5.1k   |
+| Luna   | high, high, high | $0.0079 | 20.0k                | 7.6k   |
+
+### Changing the effort writes the conversation to the cache again, on both providers
+
+- **What happened:** two changes in a session cost about what the lower effort saved, or more.
+- **Evidence:** from the means above.
+  - Written to the cache, +50 % on Sonnet and +44 % on Luna, which OpenAI's guide does not say.
+  - On Sonnet, the 17.5k tokens written again cost about $0.042 a session, and the 2.2k tokens of
+    output saved were worth $0.022: +7.5 %. On Luna, −4 %, inside the spread of the runs ($0.0060 to
+    $0.0113).
+
+- **What it does not show:** whether a higher effort gives better work, as every session passed;
+  what a fixed low effort costs; or a long conversation, where a change should cost more, since
+  there is more to write again.
+- **What changed:** an agent's effort
+  [only rises inside a conversation](decisions.md#an-agents-effort-follows-the-tasks-complexity-and-only-rises-inside-a-conversation).

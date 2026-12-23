@@ -1,4 +1,5 @@
 import { choice, TypeSafeClient, type TypeSafeClientConfig } from '@typesafe-ai/sdk';
+import { taskComplexities, type TaskComplexity } from '#src/agent/domain/complexity';
 import {
 	noRoute,
 	type RouteDecider,
@@ -20,24 +21,44 @@ const routeInstructions =
 const noRouteDescription = 'None of the routes can do what the request asks.';
 const continueInstructions =
 	'Does this request continue one of the earlier requests, and which? Choose new when it starts something of its own.';
+const complexityInstructions =
+	'How hard is this request to do well? Judge the work it asks for, not how long or detailed the request is.';
+const complexityCriteria: Record<TaskComplexity, string> = {
+	trivial:
+		'Done at once, with nothing to work out: a greeting, a short question, a typo, a rename in one place.',
+	simple: 'One small, clear piece of work, or a question that needs reading a few files.',
+	complex:
+		'Several files or steps, a cause to find, or a choice between designs, such as a feature or a refactor.',
+	very_complex:
+		'Broad or risky work whose parts depend on each other, such as an architecture change, a migration, concurrency or security.',
+};
 const freshLabel = 'new';
 const freshDescription = 'A request of its own, which continues none of the earlier ones.';
 
 /**
  * Jev's judgement of a request against the routes, in one request: a `choice` among the routes
  * and `none`, and, with earlier exchanges, a `choice` of the one the request continues, or `new`.
+ * With `estimateComplexity`, a `choice` of how hard it is too.
  * The client is created on the first judgement, so a missing `TYPESAFE_API_KEY` fails that run,
  * never the router's construction. Jev's usage is not in the run's `Tokens`, as the context
  * triage's is not.
  */
 export class JevRouteDecider implements RouteDecider {
 	private client: TypeSafeClient | undefined;
+	private readonly estimateComplexity: boolean;
 	private readonly config: Pick<TypeSafeClientConfig, 'apiKey' | 'fetch' | 'retry' | 'compression'>;
 
-	/** @param config for the tests: the SDK's `apiKey`, `fetch`, `retry` and `compression`. */
-	constructor(
-		config: Pick<TypeSafeClientConfig, 'apiKey' | 'fetch' | 'retry' | 'compression'> = {},
-	) {
+	/**
+	 * @param estimateComplexity whether it also says how hard each request is.
+	 * @param config for the tests: the SDK's `apiKey`, `fetch`, `retry` and `compression`.
+	 */
+	constructor({
+		estimateComplexity = false,
+		...config
+	}: Pick<TypeSafeClientConfig, 'apiKey' | 'fetch' | 'retry' | 'compression'> & {
+		estimateComplexity?: boolean;
+	} = {}) {
+		this.estimateComplexity = estimateComplexity;
 		this.config = config;
 	}
 
@@ -78,10 +99,15 @@ export class JevRouteDecider implements RouteDecider {
 				{
 					model: jevModel,
 					state,
-					questions:
-						earlier.length > 0
-							? { route: routeQuestion, continues: choice(continueInstructions, continueCriteria) }
-							: { route: routeQuestion },
+					questions: {
+						route: routeQuestion,
+						...(earlier.length > 0
+							? { continues: choice(continueInstructions, continueCriteria) }
+							: {}),
+						...(this.estimateComplexity
+							? { complexity: choice(complexityInstructions, complexityCriteria) }
+							: {}),
+					},
 				},
 				{ signal },
 			));
@@ -95,10 +121,16 @@ export class JevRouteDecider implements RouteDecider {
 			...routes.map(r => r.name),
 			noRoute,
 		]);
-		if (!('continues' in answers)) return { routes: routeProbabilities };
+		const judgement: RouteJudgement = {
+			routes: routeProbabilities,
+			...(this.estimateComplexity
+				? { complexity: probabilitiesOf(answers.complexity, taskComplexities) }
+				: {}),
+		};
+		if (earlier.length === 0) return judgement;
 		const continues = probabilitiesOf(answers.continues, [...earlierLabels, freshLabel]);
 		return {
-			routes: routeProbabilities,
+			...judgement,
 			continues: {
 				earlier: earlierLabels.map(label => continues[label] ?? 0),
 				fresh: continues[freshLabel] ?? 0,
@@ -118,12 +150,15 @@ export class JevRouteDecider implements RouteDecider {
 }
 
 /** Each label's probability from a `choice` answer, zero for a label it left out. */
-function probabilitiesOf(answer: unknown, labels: string[]): Record<string, number> {
+function probabilitiesOf<Label extends string>(
+	answer: unknown,
+	labels: readonly Label[],
+): Record<Label, number> {
 	const reported =
 		typeof answer === 'object' && answer !== null && 'probabilities' in answer
 			? answer.probabilities
 			: undefined;
-	const read = (label: string): number => {
+	const read = (label: Label): number => {
 		if (typeof reported !== 'object' || reported === null) return 0;
 		const value: unknown = (reported as Record<string, unknown>)[label];
 		return typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -133,7 +168,7 @@ function probabilitiesOf(answer: unknown, labels: string[]): Record<string, numb
 			cause: 'Each choice answer carries a probability for each of its labels.',
 		});
 	}
-	return Object.fromEntries(labels.map(label => [label, read(label)]));
+	return Object.fromEntries(labels.map(label => [label, read(label)])) as Record<Label, number>;
 }
 
 function shorten(text: string, max: number): string {

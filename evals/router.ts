@@ -8,20 +8,22 @@ import {
 	type RouterCaseResult,
 } from './lib/router.ts';
 
-const usage = `pnpm run evals:router [-- --held-out]
+const usage = `pnpm run evals:router [-- [--held-out] [--complexity]]
 
 Decides each of router/cases.json with the router's default decider, Jev, without running the
 route: one or two calls a case, billed to TYPESAFE_API_KEY. Held-out cases run only with
---held-out. Results go to evals/results/<time>-router/.
+--held-out. --complexity has Jev also estimate how hard each request is, in the same calls: run the
+cases with and without it, and compare how many are decided right. Results go to evals/results/<time>-router/.
 `;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const args = process.argv.slice(2).filter(argument => argument !== '--');
-if (args.some(argument => argument !== '--held-out')) {
+if (args.some(argument => argument !== '--held-out' && argument !== '--complexity')) {
 	process.stderr.write(usage);
 	process.exit(1);
 }
 const heldOut = args.includes('--held-out');
+const estimateComplexity = args.includes('--complexity');
 if (!process.env.TYPESAFE_API_KEY) {
 	process.stderr.write('TYPESAFE_API_KEY is not set: the router decides with Jev.\n');
 	process.exit(1);
@@ -34,7 +36,7 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-const decider = new JevRouteDecider();
+const decider = new JevRouteDecider({ estimateComplexity });
 const results: RouterCaseResult[] = [];
 /** A case whose decision failed: counted as wrong, and kept with its error. */
 const failures: { id: string; heldOut: boolean; expected: string; error: string }[] = [];
@@ -60,6 +62,13 @@ for (const each of cases.cases.filter(one => heldOut || !one.heldOut)) {
 			const line = [...earlier, `new ${continues.fresh.toFixed(2)}`].join(', ');
 			process.stderr.write(`     continues: ${line}\n`);
 		}
+		if (choice.decision === 'route' && choice.complexity) {
+			const { estimate, effective } = choice.complexity;
+			const line = Object.entries(estimate ?? {}).map(
+				([complexity, probability]) => `${complexity} ${probability.toFixed(2)}`,
+			);
+			process.stderr.write(`     complexity: ${effective} (${line.join(', ')})\n`);
+		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		failures.push({
@@ -82,6 +91,6 @@ const folder = join(import.meta.dirname, 'results', `${stamp}-router`);
 mkdirSync(folder, { recursive: true });
 writeFileSync(
 	join(folder, 'router.json'),
-	`${JSON.stringify({ results, failures }, null, '\t')}\n`,
+	`${JSON.stringify({ estimateComplexity, results, failures }, null, '\t')}\n`,
 );
 process.stderr.write(`Results: ${folder}\n`);
