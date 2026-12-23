@@ -486,6 +486,14 @@ describe('withEffortPolicies', () => {
 		});
 	});
 
+	it('checks a role only against the policy it ends up with', () => {
+		// The executor's own effort, xhigh, is above the high the shared policy has for complex.
+		expect(() => withEffortPolicies(['complex:high'], workflow)).toThrow(/for the executor/u);
+		const roles = withEffortPolicies(['complex:high', 'executor=complex:xhigh'], workflow);
+		expect(roles?.planner?.effortByComplexity).toEqual({ complex: 'high' });
+		expect(roles?.executor?.effortByComplexity).toEqual({ complex: 'xhigh' });
+	});
+
 	it('keeps the roles as given without a policy, and only the agent runs on its path', () => {
 		const chosen = rolesFromArguments('openai:gpt-6-luna:high');
 		expect(withEffortPolicies([], workflow)).toBeUndefined();

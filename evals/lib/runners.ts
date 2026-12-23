@@ -25,9 +25,10 @@ import {
 	type RoleModels,
 	type RunEntry,
 	type SessionSnapshot,
+	taskComplexities,
 	type Verification,
 } from '../../src/index.ts';
-import { ConversationEffort, taskComplexities } from '../../src/agent/domain/complexity.ts';
+import { ConversationEffort } from '../../src/agent/domain/complexity.ts';
 import { recordedFailureOf } from '../../src/agent/domain/recordingAgent.ts';
 
 import {
@@ -229,6 +230,11 @@ export function withEffortPolicies(
 	const roles = rolesOf(settings);
 	// One agent on the executor's model carries out the `agent` path: the other roles never run.
 	const running = settings.path === 'agent' ? (['executor'] as const) : roleNames;
+	// The last policy given for each role: one a later policy replaces is never checked against it.
+	const chosen = new Map<
+		RoleName,
+		{ given: string; policy: EffortByComplexity<RoleModel['reasoningEffort']> }
+	>();
 	for (const each of given) {
 		const [first = '', second, ...rest] = each.split('=');
 		if (rest.length > 0) {
@@ -239,25 +245,26 @@ export function withEffortPolicies(
 			throw new Error(`"${each}" names no role that runs: ${running.join(', ')}`);
 		}
 		const policy = effortPolicyOf(second ?? first);
-		for (const name of role ? [role] : running) {
-			const { provider, reasoningEffort } = roles[name];
-			try {
-				new ConversationEffort({
-					configured: reasoningEffort,
-					policy,
-					check: effort => {
-						if (isLLMReasoningEffortOf(provider, effort)) return effort;
-						throw new Error(`"${effort}" is not a reasoning effort of ${provider}`);
-					},
-				});
-			} catch (error) {
-				throw new Error(
-					`"${each}", for the ${name}: ${error instanceof Error ? error.message : String(error)}`,
-					{ cause: error },
-				);
-			}
-			roles[name] = { ...roles[name], effortByComplexity: policy };
+		for (const name of role ? [role] : running) chosen.set(name, { given: each, policy });
+	}
+	for (const [name, { given: text, policy }] of chosen) {
+		const { provider, reasoningEffort } = roles[name];
+		try {
+			new ConversationEffort({
+				configured: reasoningEffort,
+				policy,
+				check: effort => {
+					if (isLLMReasoningEffortOf(provider, effort)) return effort;
+					throw new Error(`"${effort}" is not a reasoning effort of ${provider}`);
+				},
+			});
+		} catch (error) {
+			throw new Error(
+				`"${text}", for the ${name}: ${error instanceof Error ? error.message : String(error)}`,
+				{ cause: error },
+			);
 		}
+		roles[name] = { ...roles[name], effortByComplexity: policy };
 	}
 	return roles;
 }

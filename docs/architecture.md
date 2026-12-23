@@ -1094,11 +1094,14 @@ at a time, and reads what the user sends meanwhile" in [`decisions.md`](decision
 - **`evals/` measures the harness from outside it.** It runs the factories on tasks that each
   bring their own repository, reads cost and teamwork from each run's record, and has two judges
   grade quality through the providers' SDKs, never through the harness, so a change to `src/`
-  cannot change how its result is graded. It reaches into `src/` past the public API for five
+  cannot change how its result is graded. It reaches into `src/` past the public API for seven
   things, which a change to them must keep working for it: `llmOrchestratorRolesFor`, the models
   of each profile's roles, the model APIs' default mix among them, to price their steps; `orchestratorRolesOf`, the roles an orchestrator
   built, so its reviewer eval runs the reviewer exactly as a run builds it; and `reviewerPrompt`,
-  so that eval sends a known change exactly as a run's review would; and the router's `decide`
+  so that eval sends a known change exactly as a run's review would; `recordedFailureOf`, so it
+  records a reviewer that failed as a recording agent would; `ConversationEffort`, so an
+  `--effort-policy` is refused before anything is paid for, for what would refuse it when its role
+  is built; and the router's `decide`
   and `JevRouteDecider`, so `evals:router` decides each case with the policy and the decider a
   router runs, without running the route. It stays out of the tarball,
   as `cli/` does, and its tasks' repositories stay out of the repository's lint and formatting,
