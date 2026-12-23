@@ -22,7 +22,7 @@ import {
 } from '#src/agent/domain/runContext';
 import {
 	complexityOf,
-	ConversationEffort,
+	type ConversationEffort,
 	type EffortByComplexity,
 } from '#src/agent/domain/complexity';
 import type { Effort } from '#src/shared/domain/effort';
@@ -91,6 +91,8 @@ import {
 	stop,
 	warnAt,
 } from './commandLoops.ts';
+import { callKey, describeCall, RepeatedCalls } from './repeatedCalls.ts';
+import { effortOf } from './conversationEffort.ts';
 import { BackgroundAgents, sentNote } from './backgroundAgents.ts';
 import { compactionOff, type Compactor, type RecentCompactor } from './compactor.ts';
 import {
@@ -217,53 +219,6 @@ function emit(event: ProgressEvent, callback: Callback): void {
 	);
 }
 
-/** `value` with the keys of every object sorted, so equal inputs serialize alike. */
-function canonical(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(canonical);
-	if (typeof value !== 'object' || value === null) return value;
-	return Object.fromEntries(
-		Object.entries(value)
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([key, inner]) => [key, canonical(inner)]),
-	);
-}
-
-/**
- * How many steps in a row have asked for exactly the same tool calls, with the same input. A
- * model that keeps asking is likely stuck: it already has what they return.
- */
-class RepeatedCalls {
-	private last: string | undefined;
-	private times = 0;
-
-	/** The user let the run go on: the count starts again. */
-	reset(): void {
-		this.times = 0;
-	}
-
-	count(calls: readonly ToolCallPart[]): number {
-		// Keys sorted at every level: the same input with its properties in another order is the
-		// same call. Arrays, and the order of the calls, keep theirs.
-		const key = JSON.stringify(calls.map(call => [call.name, canonical(call.input)]));
-		this.times = key === this.last ? this.times + 1 : 1;
-		this.last = key;
-		return this.times;
-	}
-}
-
-/** A call by its tool and input, its properties in any order. */
-function callKey(call: ToolCallPart): string {
-	return JSON.stringify([call.name, canonical(call.input)]);
-}
-
-// How a call the user is asked about is shown: its tool and input, cut short.
-const shownCallCharacters = 300;
-
-function describeCall(call: ToolCallPart): string {
-	const text = `${call.name} ${JSON.stringify(canonical(call.input))}`;
-	return text.length > shownCallCharacters ? `${text.slice(0, shownCallCharacters)}…` : text;
-}
-
 /** The result of a call the run stopped before. */
 function notRun(call: ToolCallPart): ToolResultPart {
 	return {
@@ -287,34 +242,6 @@ function withNote(message: Message, note: string): Message {
 
 // What the model is told of a message from its inbox, ahead of the message itself.
 const sentByUser = 'The user sent this while you worked:';
-
-/**
- * The effort of the conversation's runs, or nothing for a client that takes none.
- *
- * @throws {InvalidAgentConfigError} for a policy the client cannot follow.
- */
-function effortOf(
-	client: LLMClient,
-	policy: EffortByComplexity | undefined,
-	restore: RestoredConversation | undefined,
-): ConversationEffort<Effort> | undefined {
-	const { reasoningEffort } = client;
-	const check = client.checkEffort?.bind(client);
-	if (reasoningEffort === undefined || !check) {
-		if (policy === undefined) return undefined;
-		throw new InvalidAgentConfigError(
-			'This model client takes no reasoning effort; leave effortByComplexity out',
-		);
-	}
-	// Another provider has none of the conversation in its cache, so it starts at any effort.
-	const kept = restore?.effort?.source === client.providerDataSource ? restore?.effort : undefined;
-	return new ConversationEffort({
-		configured: reasoningEffort,
-		policy,
-		check,
-		reached: kept?.reached,
-	});
-}
 
 /** What the user sent since the run last looked, and the message the model reads it in. */
 function takeInbox(
