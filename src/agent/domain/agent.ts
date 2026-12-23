@@ -1,6 +1,8 @@
+import type { Effort } from '#src/shared/domain/effort';
 import type { Tokens } from '#src/shared/domain/tokens';
 import type { Approver } from './approval.ts';
 import type { CommitReport } from './commitReport.ts';
+import type { TaskComplexity } from './complexity.ts';
 import type { Inbox } from './inbox.ts';
 import type { PhaseResult, Verification } from './phaseResult.ts';
 import type { Asker } from './question.ts';
@@ -70,13 +72,31 @@ export interface AgentResponse {
  */
 export type RouteChoice =
 	/** It ran `route`. `asked` when it asked the user which earlier request the run continues first. */
-	| { decision: 'route'; route: string; confidence: number; asked: boolean }
+	| {
+			decision: 'route';
+			route: string;
+			confidence: number;
+			asked: boolean;
+			/** Absent when neither the decider nor the run's options said how hard the task is. */
+			complexity?: RoutedComplexity;
+	  }
 	/**
 	 * `no_route` when none is the likeliest, alone or tied. `which_job` when several earlier requests
 	 * remain likely and the router cannot ask, the answer is unclear, or the decider omits
 	 * continuation scores after a free-text answer.
 	 */
 	| { decision: 'not_applicable'; reason: 'no_route' | 'which_job'; confidence: number };
+
+/** How hard the router took a request to be. */
+export interface RoutedComplexity {
+	/**
+	 * The decider's probability for each complexity, as it gave them. Absent when it gave none:
+	 * the complexity is then the one of the request this one continues, or the run's options'.
+	 */
+	estimate?: Record<TaskComplexity, number>;
+	/** The complexity the route ran with. */
+	effective: TaskComplexity;
+}
 
 export type Callback = (item: ProgressEvent) => void;
 
@@ -123,6 +143,14 @@ export interface RunOptions {
 	 * `AgentResponse.session` returns. An agent another agent started belongs to the outer run's.
 	 */
 	session?: Session | undefined;
+	/**
+	 * How hard the run's task is. An agent with `effortByComplexity` picks the run's reasoning
+	 * effort from it, and any other keeps its configured effort. It reaches every role of an
+	 * orchestrator and every stage of a workflow, but not an agent another agent's tool started,
+	 * whose task is another. A router fills it in with its own estimate, when it makes one, unless
+	 * it is given here.
+	 */
+	complexity?: TaskComplexity | undefined;
 	/**
 	 * Receives the run's record: every progress event, each question and approval request the run
 	 * makes and the answer or decision it gets, from the run's own agent or one another agent
@@ -207,6 +235,11 @@ export type ProgressEvent =
 			diff?: string;
 	  }
 	| { type: 'todoList'; items: { text: string; completed: boolean }[]; agent?: ProgressAgent }
+	/**
+	 * The reasoning effort an agent uses in this run, as it starts, for a run given a `complexity`:
+	 * the one its `effortByComplexity` chose, or its configured one.
+	 */
+	| { type: 'effort'; effort: Effort; complexity: TaskComplexity; agent?: ProgressAgent }
 	| { type: 'turnStarted'; agent?: ProgressAgent }
 	| { type: 'turnEnded'; agent?: ProgressAgent }
 	/**

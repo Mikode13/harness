@@ -58,6 +58,7 @@ export {
 	type ProgressAgent,
 	type ProgressEvent,
 	type RouteChoice,
+	type RoutedComplexity,
 	type StepContext,
 	type RunOptions,
 } from './agent/domain/agent.ts';
@@ -92,6 +93,11 @@ export {
 	type RunEntry,
 	type RunRecordCallback,
 } from './agent/domain/runRecord.ts';
+export {
+	taskComplexities,
+	type EffortByComplexity,
+	type TaskComplexity,
+} from './agent/domain/complexity.ts';
 export { Inbox } from './agent/domain/inbox.ts';
 export { RunInProgressError } from './agent/domain/oneRunAtATime.ts';
 export {

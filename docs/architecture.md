@@ -62,7 +62,9 @@ had, with what a run that committed after each phase had committed, `newSession`
 `rememberApprovals`, which remembers what an approver allowed); `RunContext`, what one
 top-level run shares with every agent and tool inside it, carried in `RunOptions` under a
 private symbol, and `Delegation`, the call that started an agent another agent's tool runs,
-carried the same way (both internal); `ConversationSnapshot`, the versioned JSON of one model-API
+carried the same way (both internal); `TaskComplexity` and `EffortByComplexity`, how hard a run's
+task is and the effort an agent has for it, and `ConversationEffort` (internal), which gives each
+run of a conversation its effort and never lowers it; `ConversationSnapshot`, the versioned JSON of one model-API
 agent's conversation, `ConversationAgent`, an `Agent` that takes one between runs,
 `SessionSnapshot`, the versioned JSON of `createLLMOrchestrator`'s roles' conversations at the end
 of a run, `SessionAgent`, an `Agent` that takes one, and `InvalidSnapshotError` and its
@@ -281,12 +283,13 @@ the next stage.
 
 `Route`, an agent or workflow the router may run with its name and description; `RouteDecider`,
 the port that judges a request against the routes, returning `RouteJudgement`, a probability for
-each route and for `none`, and, with earlier exchanges, for each one the request continues;
+each route and for `none`, and, with earlier exchanges, for each one the request continues, and,
+when the decider estimates it, for each complexity;
 `RouterAgent` (internal), which runs the route the judgement makes likeliest, or none, and keeps
 the requests it routed with their answers; `RoutingSnapshot`, that conversation as plain JSON,
 which a `RoutingAgent`, what `createRouter` returns, gives between runs; and `decide`, the policy it applies, which the evals
-run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev both
-questions in one call, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
+run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev every
+question in one call, how hard the request is only with `estimateComplexity`, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
 `RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
 every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, from
 the consumer's execution settings, and hands them with the consumer's to the same `RouterAgent`.
@@ -467,7 +470,7 @@ why it is the only place that knows every provider.
 `CreateDefaultRouterOptions`, `ExecutionSettings`, `RoutedConversation` and `RoutedConversationSnapshot`, `defaultRouteNames`, `defaultRouteRoles`,
 `DefaultRouteRole` and `DefaultRouteRoles`, `routeAccesses` and `RouteAccess`, `noRouteAnswer`, `RoutingAgent` and `RoutingSnapshot`, the `Route`,
 `RouteDecider`, `RouteQuestion`, `RouteJudgement` and `RoutedExchange` types, the `RouteChoice`
-type of `AgentResponse.route`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
+type of `AgentResponse.route` and its `RoutedComplexity`, `taskComplexities`, `TaskComplexity` and `EffortByComplexity`, the `Agent`, `RunOptions`, `AgentResponse`, `Callback`,
 `ProgressEvent`, `ProgressAgent`, `StepContext`, `Session` and `Tokens` types, the
 `CommitReport`, `RepositoryCommit` and `MadeCommit` types of `AgentResponse.commits`, the
 `PhaseResult`, `Verification`, `CheckResult` and `CheckStatus` types of `AgentResponse.phases`
@@ -596,7 +599,18 @@ Five contracts have rules of their own:
   model APIs. Each engine or client constructor still rejects what its provider does not support
   with `InvalidAgentConfigError`, while the agent is being built. The catalogs do not encode
   model-specific constraints, so constructor validation remains the final boundary and the
-  factory does not otherwise validate the values.
+  factory does not otherwise validate the values. An agent's `effortByComplexity` is checked at
+  the same moment and against the same list, each effort through the engine or `LLMClient.checkEffort`,
+  so no run meets an effort its provider refuses.
+- **A conversation's effort only rises.** `ConversationEffort` holds the highest effort a
+  conversation reached, and each engine asks it for the effort of a run from `RunOptions.complexity`.
+  `LLMAgent` sends it with every call of the run, its own context summary included, and keeps it once
+  the run is recorded, so a run the conversation drops raises nothing; its `ConversationSnapshot`
+  holds it as `effort`, for the provider whose cache it is about. `ClaudeAgent` gives it to each
+  `query()`, and `CodexAgent` opens its thread again with `resumeThread` when it changes; both keep it
+  as the run starts, since the provider's session holds a failed turn too. A run given a complexity
+  narrates an `effort` event before its first call. Subagents a tool starts are given no
+  complexity: their task is another.
 
 External integrations are `@anthropic-ai/claude-agent-sdk` and `@openai/codex-sdk`, each reached
 only from its own engine, `openai` and `@anthropic-ai/sdk`, each reached only from its own
@@ -679,7 +693,9 @@ the original confidence. Selecting an option identifies the earlier request dire
 If no route beats `none`, the router returns `not_applicable` with `no_route` and `noRouteAnswer`
 as its response. Among routes that
 beat `none` and score within 0.075 of the best, the first in `createRouter` runs. It receives
-the run's options and session (the one the options name or the router's own). The router
+the run's options, session (the one the options name or the router's own) and `complexity`: the one
+the options give or, from the decider's estimate, the hardest within 0.075 of the likeliest, raised
+to that of the request it continues. The estimate never decides the route. The router
 keeps `onRecord` for its own record and returns the route's response with `route` and the whole run's
 `duration`. A request that continues an earlier one reaches the route with that exchange's
 request and its answer, cut to 2,000 characters and quoted as context, so a route that keeps no
@@ -693,8 +709,8 @@ next request can continue it; a cancelled run is not kept. No other route runs i
 **Saving and restoring a routing context.** `RouterAgent.snapshot()`, refused with
 `RunInProgressError` while a run works or its routes are being replaced, gives a `RoutingSnapshot`:
 `format` `mikode-harness/routing`, `version` 1, the router's own `Session`, and `exchanges`, the
-latest eight requests it routed, each with its answer, its route and, for a continuation, the
-request its job started with (`job`). `RecordingRoutingAgent` (internal) still offers it outside the
+latest eight requests it routed, each with its answer, its route, its `complexity` when known and,
+for a continuation, the request its job started with (`job`). `RecordingRoutingAgent` (internal) still offers it outside the
 record. `createRouter` with `restore` calls `readRoutingSnapshot` before it builds anything, and the `RouterAgent` starts with those exchanges and that session. It names no route of the new
 router's: an exchange's `route` is history, and `decide` chooses only among the routes given. The
 readers of the snapshot formats share `snapshotReading.ts`: the format, then the version, then

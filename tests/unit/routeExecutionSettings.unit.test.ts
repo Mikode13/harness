@@ -5,9 +5,11 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TaskComplexity } from '../../src/agent/domain/complexity.ts';
 import { RunInProgressError } from '../../src/agent/domain/oneRunAtATime.ts';
 import {
 	createDefaultRouter,
+	type DefaultRouteRoles,
 	type ExecutionSettings,
 	type RoutedConversation,
 } from '../../src/factory/infrastructure/defaultRouterFactory.ts';
@@ -696,6 +698,88 @@ describe('the execution settings of a routed conversation', () => {
 		);
 		release();
 		await running;
+	});
+
+	it("runs each role at its effort for the request's complexity, across settings and routers", async () => {
+		const calls = modelAPIs();
+		const levels: TaskComplexity[] = ['trivial', 'very_complex', 'trivial', 'trivial'];
+		const decider: RouteDecider = {
+			judge: question => {
+				const level = levels.shift();
+				return Promise.resolve({
+					routes: { chat: 0, coding: 1, none: 0 },
+					...(question.earlier.length > 0
+						? { continues: { earlier: question.earlier.map(() => 0), fresh: 1 } }
+						: {}),
+					complexity: {
+						trivial: level === 'trivial' ? 1 : 0,
+						simple: 0,
+						complex: 0,
+						very_complex: level === 'very_complex' ? 1 : 0,
+					},
+				});
+			},
+		};
+		const effortByComplexity = { trivial: 'low', very_complex: 'max' } as const;
+		const roles: DefaultRouteRoles = {
+			planner: {
+				provider: 'openai',
+				model: 'gpt-6-luna',
+				reasoningEffort: 'medium',
+				effortByComplexity,
+			},
+			reviewer: {
+				provider: 'anthropic',
+				model: 'sonnet',
+				reasoningEffort: 'high',
+				effortByComplexity,
+			},
+		};
+		const workspace = repository();
+		const efforts = (role: string) =>
+			calls
+				.splice(0)
+				.filter(call => call.role === role)
+				.map(({ sent }) => /"effort":"(\w+)"/.exec(sent)?.[1]);
+		const router = await createDefaultRouter({ workspace, decider, roles, logger });
+
+		await router.run('Fix a typo.', { signal });
+		expect(new Set(efforts('planner'))).toEqual(new Set(['low']));
+		await router.run('Migrate the store.', { signal });
+		expect(new Set(efforts('reviewer'))).toEqual(new Set(['max']));
+		// Another model of the same provider goes on with the conversation, and with its effort.
+		const { planner, reviewer } = roles;
+		await router.configure({
+			roles: { planner, ...(reviewer ? { reviewer: { ...reviewer, model: 'opus' } } : {}) },
+		});
+		await router.run('Fix another typo.', { signal });
+		expect(new Set(efforts('reviewer'))).toEqual(new Set(['max']));
+
+		const restore = stored(router);
+		const later = await createDefaultRouter({ workspace, decider, roles, logger, restore });
+		await later.run('And another.', { signal });
+		expect(new Set(efforts('planner'))).toEqual(new Set(['max']));
+	});
+
+	it('refuses a role whose policy its provider does not support, before any request', async () => {
+		modelAPIs();
+		const { decider } = steered();
+
+		await expect(
+			createDefaultRouter({
+				workspace: repository(),
+				decider,
+				logger,
+				roles: {
+					executor: {
+						provider: 'openai',
+						model: 'gpt-6-luna',
+						reasoningEffort: 'high',
+						effortByComplexity: { very_complex: 'ultra' },
+					},
+				},
+			}),
+		).rejects.toBeInstanceOf(InvalidAgentConfigError);
 	});
 
 	it('stops on a provider that is unavailable, and moves to no other on its own', async () => {

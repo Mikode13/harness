@@ -1,4 +1,5 @@
 import type { Agent } from '#src/agent/domain/agent';
+import type { EffortByComplexity } from '#src/agent/domain/complexity';
 import { RecordingAgent } from '#src/agent/domain/recordingAgent';
 import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 import {
@@ -69,6 +70,15 @@ export interface CreateAgentOptions {
 	model?: AgentModel;
 	/** Defaults to `'high'`. */
 	reasoningEffort?: ReasoningEffort;
+	/**
+	 * The reasoning effort for a task of each complexity, such as `{ trivial: 'low', very_complex:
+	 * 'max' }`, for a run whose `RunOptions.complexity` says it; one left out keeps
+	 * `reasoningEffort`. Inside a conversation the effort only rises, since changing it makes the
+	 * provider cache the conversation again. A run without a complexity asks for
+	 * `reasoningEffort`. Refused when it holds an effort the provider does not support, or lowers
+	 * the effort as the complexity rises. Without it, every run has `reasoningEffort`.
+	 */
+	effortByComplexity?: EffortByComplexity<ReasoningEffort>;
 	/** Maps to the provider's permission-bypass mode. Defaults to `false`. */
 	autoApprove?: boolean;
 	/**
@@ -98,7 +108,14 @@ const defaultModels = {
  */
 export function createAgent(
 	provider: AgentProvider,
-	{ model, reasoningEffort, autoApprove, readOnly, logger = new Logger() }: CreateAgentOptions = {},
+	{
+		model,
+		reasoningEffort,
+		effortByComplexity,
+		autoApprove,
+		readOnly,
+		logger = new Logger(),
+	}: CreateAgentOptions = {},
 ): Agent {
 	let engine: Agent;
 
@@ -107,6 +124,7 @@ export function createAgent(
 			engine = new ClaudeAgent({
 				model: model ?? defaultModels.anthropic,
 				reasoningEffort,
+				effortByComplexity,
 				autoApprove,
 				readOnly,
 				logger,
@@ -116,6 +134,7 @@ export function createAgent(
 			engine = new CodexAgent({
 				model: model ?? defaultModels.openai,
 				reasoningEffort,
+				effortByComplexity,
 				autoApprove,
 				readOnly,
 				logger,
@@ -203,7 +222,7 @@ export function withRoleModels(
 		}
 		// A role given as `undefined`, which untyped input can do, keeps its own.
 		if (value === undefined) continue;
-		const { provider, model, reasoningEffort } = (
+		const { provider, model, reasoningEffort, effortByComplexity } = (
 			typeof value === 'object' && value !== null ? value : {}
 		) as Record<string, unknown>;
 		if (
@@ -220,6 +239,9 @@ export function withRoleModels(
 			provider,
 			model: model as AgentModel,
 			reasoningEffort: reasoningEffort as ReasoningEffort,
+			...(effortByComplexity === undefined
+				? {}
+				: { effortByComplexity: effortByComplexity as RoleModel['effortByComplexity'] }),
 		};
 	}
 	return chosen;
@@ -242,9 +264,9 @@ export function createOrchestrator({
 	logger = new Logger(),
 }: CreateOrchestratorOptions = {}): Agent {
 	const roles = withRoleModels(orchestratorRolesFor(provider), roleModels);
-	const agentFor = ({ provider, model, reasoningEffort }: Role, instructions: string) =>
+	const agentFor = ({ provider, ...role }: Role, instructions: string) =>
 		new InstructedAgent({
-			inner: createAgent(provider, { model, reasoningEffort, autoApprove, logger }),
+			inner: createAgent(provider, { ...role, autoApprove, logger }),
 			instructions,
 		});
 

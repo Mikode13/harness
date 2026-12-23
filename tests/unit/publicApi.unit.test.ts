@@ -154,6 +154,7 @@ describe('public API', () => {
 			'rememberApprovals',
 			'routeAccesses',
 			'runRecordVersion',
+			'taskComplexities',
 			'workflowAsAgent',
 		]);
 	});

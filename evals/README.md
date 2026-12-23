@@ -221,7 +221,9 @@ that the cases hold together, and that they are scored as below.
 
 `pnpm run evals:router` decides each case with the router's default decider, Jev, without running
 the route: one call a case, two when it asks, billed to `TYPESAFE_API_KEY`. `-- --held-out` adds the
-held-out cases. A question is answered with its first option. A case is right when the router
+held-out cases. `-- --complexity` has Jev also estimate how hard each request is, in the same
+calls, and shows it: run the cases with and without it, and compare how many are decided right,
+which the estimate must not change. The cases do not say how hard each one is, so that is read by hand. A question is answered with its first option. A case is right when the router
 chose one of its routes without asking, asked with one option per job and then decided what the
 job that option names accepts, or, without asking, ran no route because none fits. An ask case lists one job per
 earlier request, in order, so the option chosen is tied to its job, not to whichever job happens to

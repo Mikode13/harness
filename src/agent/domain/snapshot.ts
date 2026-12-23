@@ -1,3 +1,4 @@
+import type { Effort } from '#src/shared/domain/effort';
 import { UnrecoverableError } from '#src/shared/domain/errors';
 import type { Session } from '#src/shared/domain/session';
 import type { Agent } from './agent.ts';
@@ -49,6 +50,12 @@ export interface ConversationSnapshot {
 	 * them, which decides when the harness compacts it. Absent when unknown.
 	 */
 	context?: { tokens: number; source?: string };
+	/**
+	 * The highest reasoning effort the conversation reached on the provider labelled `source`, for
+	 * an agent with `effortByComplexity`: restored on the same one, it goes no lower. Absent for
+	 * an agent without that policy.
+	 */
+	effort?: { reached: Effort; source?: string };
 }
 
 /** An agent whose conversation can be taken as a snapshot between runs, and restored. */

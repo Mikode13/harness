@@ -1,4 +1,5 @@
 import type { Agent } from '#src/agent/domain/agent';
+import type { TaskComplexity } from '#src/agent/domain/complexity';
 import type { Session } from '#src/shared/domain/session';
 
 /** The `format` of a `RoutingSnapshot`. */
@@ -33,6 +34,8 @@ export interface RoutingSnapshot {
 		route: string;
 		/** The request its job started with, for one that continued an earlier request. */
 		job?: string;
+		/** How hard it was taken to be, which a request that continues it is at least. */
+		complexity?: TaskComplexity;
 	}[];
 }
 

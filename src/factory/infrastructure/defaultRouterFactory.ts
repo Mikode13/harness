@@ -117,6 +117,8 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	 * whatever `provider`, `providers` and `roles` say.
 	 */
 	decider?: RouteDecider;
+	/** Has the default decider say how hard each request is; see `CreateRouterOptions.estimateComplexity`. */
+	estimateComplexity?: boolean;
 	/**
 	 * A snapshot an earlier router's `snapshot()` took, parsed from the JSON it was stored as, to
 	 * go on from: its routing context, as `CreateRouterOptions.restore` does, and, on the model
@@ -203,6 +205,7 @@ export async function createDefaultRouter(
 		routes = [],
 		autoApprove = false,
 		decider,
+		estimateComplexity,
 		restore,
 		logger = new Logger(),
 	} = options;
@@ -234,6 +237,7 @@ export async function createDefaultRouter(
 	const { agent, router } = buildRouter({
 		routes: [...routesOf(defaults), ...routes],
 		...(decider ? { decider } : {}),
+		...(estimateComplexity === undefined ? {} : { estimateComplexity }),
 		earlier: earlier?.routing,
 		logger,
 	});
@@ -486,7 +490,7 @@ function checkSettings(
 			string,
 			unknown
 		>;
-		const { model, reasoningEffort } = fields;
+		const { model, reasoningEffort, effortByComplexity } = fields;
 		const roleProvider = fields.provider;
 		if (
 			typeof roleProvider !== 'string' ||
@@ -508,7 +512,12 @@ function checkSettings(
 				`roles.${role} runs on ${roleProvider}, but provider "${provider}" keeps every default route on it`,
 			);
 		}
-		checked[role] = { provider: roleProvider, model, reasoningEffort } as RoleModel;
+		checked[role] = {
+			provider: roleProvider,
+			model,
+			reasoningEffort,
+			...(effortByComplexity === undefined ? {} : { effortByComplexity }),
+		} as RoleModel;
 	}
 	return { access, provider, roles: checked };
 }
@@ -560,7 +569,15 @@ async function chatRoute(
 ): Promise<BuiltRoute<ConversationSnapshot>> {
 	const role = roles.chat;
 	const chatProvider = role?.provider ?? provider ?? 'anthropic';
-	const model = role ? { model: role.model, reasoningEffort: role.reasoningEffort } : {};
+	const model = role
+		? {
+				model: role.model,
+				reasoningEffort: role.reasoningEffort,
+				...(role.effortByComplexity === undefined
+					? {}
+					: { effortByComplexity: role.effortByComplexity }),
+			}
+		: {};
 	if (access === 'agent-sdk') {
 		return {
 			key,

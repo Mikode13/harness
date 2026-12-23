@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentResponse, RunOptions } from '../../src/agent/domain/agent.ts';
+import type { TaskComplexity } from '../../src/agent/domain/complexity.ts';
 import type { RunEntry } from '../../src/agent/domain/runRecord.ts';
 import { createRouter } from '../../src/factory/infrastructure/routerFactory.ts';
 import {
@@ -9,6 +10,7 @@ import {
 	type RouteJudgement,
 	type RouteQuestion,
 } from '../../src/routing/domain/router.ts';
+import type { RoutingSnapshot } from '../../src/routing/domain/routingSnapshot.ts';
 import { JevRouteDecider } from '../../src/routing/infrastructure/jevRouteDecider.ts';
 import {
 	InvalidAgentConfigError,
@@ -770,6 +772,139 @@ describe('createRouter', () => {
 	});
 });
 
+/** How likely each complexity is, the ones left out not at all. */
+const likely = (
+	given: Partial<Record<TaskComplexity, number>>,
+): Record<TaskComplexity, number> => ({
+	trivial: 0,
+	simple: 0,
+	complex: 0,
+	very_complex: 0,
+	...given,
+});
+
+describe('the complexity of a routed request', () => {
+	const continuesFirst = { earlier: [1], fresh: 0 };
+
+	it.each([
+		['the likeliest', { trivial: 0.9, simple: 0.1 }, 'trivial'],
+		['the hardest of a close call', { simple: 0.5, complex: 0.43, very_complex: 0.07 }, 'complex'],
+		['the likeliest past the margin', { simple: 0.54, complex: 0.46 }, 'simple'],
+	] as const)('is %s, and reaches the route', async (_, given, effective) => {
+		const { fix, list } = routes();
+		const estimate = likely(given);
+		const { decider } = scripted({ ...toFix, complexity: estimate });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Fix the parser.', { signal });
+
+		expect(fix.options[0]?.complexity).toBe(effective);
+		expect(response.route).toMatchObject({ route: 'fix', complexity: { estimate, effective } });
+	});
+
+	it('is at least that of the request it continues, through a chain and a fresh router', async () => {
+		const { fix, list } = routes();
+		const trivial = likely({ trivial: 1 });
+		const { decider } = scripted(
+			{ ...toFix, complexity: trivial },
+			{ ...toFix, continues: continuesFirst, complexity: likely({ very_complex: 1 }) },
+			{ ...toFix, continues: { earlier: [0, 1], fresh: 0 }, complexity: trivial },
+			// A decider that says nothing leaves the one it continues.
+			{ ...toFix, continues: { earlier: [0, 0, 1], fresh: 0 } },
+			{ ...toFix, continues: { earlier: [0, 0, 0, 0], fresh: 1 }, complexity: trivial },
+		);
+		const first = createRouter({ routes: list, decider, logger: logger() });
+		await first.run('Hello.', { signal });
+		await first.run('Migrate the store.', { signal });
+
+		const restore = JSON.parse(JSON.stringify(first.snapshot())) as RoutingSnapshot;
+		const second = createRouter({ routes: list, decider, logger: logger(), restore });
+		await second.run('Yes, go on.', { signal });
+		const silent = await second.run('And then?', { signal });
+		await second.run('Thanks.', { signal });
+
+		expect(fix.options.map(({ complexity }) => complexity)).toEqual([
+			'trivial',
+			'very_complex',
+			'very_complex',
+			'very_complex',
+			'trivial',
+		]);
+		expect(silent.route).toMatchObject({ complexity: { effective: 'very_complex' } });
+		expect(silent.route).not.toHaveProperty('complexity.estimate');
+	});
+
+	it("is the caller's when the run's options give one, beside the estimate", async () => {
+		const { fix, list } = routes();
+		const estimate = likely({ very_complex: 1 });
+		const { decider } = scripted({ ...toFix, complexity: estimate });
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Fix it.', { signal, complexity: 'simple' });
+
+		expect(fix.options[0]?.complexity).toBe('simple');
+		expect(response.route).toMatchObject({ complexity: { estimate, effective: 'simple' } });
+	});
+
+	it('is that of the judgement made once the user said which job', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(
+			toFix,
+			{ ...toFix, continues: { earlier: [0], fresh: 1 } },
+			{
+				...toFix,
+				continues: { earlier: [0.5, 0.5], fresh: 0 },
+				complexity: likely({ trivial: 1 }),
+			},
+			{ ...toFix, continues: continuesFirst, complexity: likely({ complex: 1 }) },
+		);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+		await router.run('Fix the parser.', { signal });
+		await router.run('Fix the lexer.', { signal });
+
+		await router.run('Go on.', {
+			signal,
+			ask: questions => questions.map(({ options }) => options[0]?.label ?? ''),
+		});
+
+		expect(fix.options.at(-1)?.complexity).toBe('complex');
+	});
+
+	it('is absent from a run nothing said it for', async () => {
+		const { fix, list } = routes();
+		const { decider } = scripted(toFix);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		const response = await router.run('Fix it.', { signal });
+
+		expect(fix.options[0]?.complexity).toBeUndefined();
+		expect(response.route).not.toHaveProperty('complexity');
+		expect((router.snapshot().exchanges[0] ?? {}) as object).not.toHaveProperty('complexity');
+	});
+
+	it.each([
+		['leaves a complexity out', { trivial: 1 }],
+		['does not total one', likely({ trivial: 0.5 })],
+		['names another', { ...likely({ trivial: 1 }), hard: 0 }],
+	])('refuses an estimate that %s', async (_, complexity) => {
+		const { fix, list } = routes();
+		const { decider } = scripted({ ...toFix, complexity } as RouteJudgement);
+		const router = createRouter({ routes: list, decider, logger: logger() });
+
+		await expect(router.run('Fix it.', { signal })).rejects.toBeInstanceOf(UnrecoverableError);
+		expect(fix.prompts).toEqual([]);
+	});
+
+	it("refuses to have the consumer's own decider estimate it", () => {
+		const { list } = routes();
+		const { decider } = scripted();
+
+		expect(() => createRouter({ routes: list, decider, estimateComplexity: true })).toThrow(
+			InvalidAgentConfigError,
+		);
+	});
+});
+
 describe('JevRouteDecider', () => {
 	const jevAnswer = (answers: Record<string, unknown>) =>
 		new Response(
@@ -858,6 +993,36 @@ describe('JevRouteDecider', () => {
 
 		expect(judgement).toEqual({ routes: { explain: 0.7, fix: 0.2, none: 0.1 } });
 		expect(Object.keys(bodies[0]?.questions ?? {})).toEqual(['route']);
+	});
+
+	it('asks how hard the request is in the same call, when told to', async () => {
+		const bodies: { questions: Record<string, unknown> }[] = [];
+		const complexity = { trivial: 0.05, simple: 0.15, complex: 0.7, very_complex: 0.1 };
+		const decider = new JevRouteDecider({
+			estimateComplexity: true,
+			apiKey: 'test',
+			compression: false,
+			fetch: async (_url, init) => {
+				bodies.push(
+					(await new Response(init?.body).json()) as { questions: Record<string, unknown> },
+				);
+				return jevAnswer({
+					route: choiceAnswer({ explain: 0.1, fix: 0.8, none: 0.1 }),
+					continues: choiceAnswer({ earlier1: 0.5, earlier2: 0.3, new: 0.2 }),
+					complexity: choiceAnswer(complexity),
+				});
+			},
+		});
+
+		const judgement = await decider.judge(question, signal);
+
+		expect(judgement).toEqual({
+			routes: { explain: 0.1, fix: 0.8, none: 0.1 },
+			continues: { earlier: [0.5, 0.3], fresh: 0.2 },
+			complexity,
+		});
+		expect(bodies).toHaveLength(1);
+		expect(Object.keys(bodies[0]?.questions ?? {})).toEqual(['route', 'continues', 'complexity']);
 	});
 
 	it('classifies what Jev fails with', async () => {

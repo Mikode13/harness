@@ -21,6 +21,12 @@ import {
 	withRunContext,
 } from '#src/agent/domain/runContext';
 import {
+	complexityOf,
+	ConversationEffort,
+	type EffortByComplexity,
+} from '#src/agent/domain/complexity';
+import type { Effort } from '#src/shared/domain/effort';
+import {
 	InvalidAgentConfigError,
 	RecoverableError,
 	UnrecoverableError,
@@ -282,6 +288,34 @@ function withNote(message: Message, note: string): Message {
 // What the model is told of a message from its inbox, ahead of the message itself.
 const sentByUser = 'The user sent this while you worked:';
 
+/**
+ * The effort of the conversation's runs, or nothing for a client that takes none.
+ *
+ * @throws {InvalidAgentConfigError} for a policy the client cannot follow.
+ */
+function effortOf(
+	client: LLMClient,
+	policy: EffortByComplexity | undefined,
+	restore: RestoredConversation | undefined,
+): ConversationEffort<Effort> | undefined {
+	const { reasoningEffort } = client;
+	const check = client.checkEffort?.bind(client);
+	if (reasoningEffort === undefined || !check) {
+		if (policy === undefined) return undefined;
+		throw new InvalidAgentConfigError(
+			'This model client takes no reasoning effort; leave effortByComplexity out',
+		);
+	}
+	// Another provider has none of the conversation in its cache, so it starts at any effort.
+	const kept = restore?.effort?.source === client.providerDataSource ? restore?.effort : undefined;
+	return new ConversationEffort({
+		configured: reasoningEffort,
+		policy,
+		check,
+		reached: kept?.reached,
+	});
+}
+
 /** What the user sent since the run last looked, and the message the model reads it in. */
 function takeInbox(
 	inbox: InboxReader | undefined,
@@ -331,6 +365,8 @@ export class LLMAgent implements Agent {
 	// A restored agent starts with none: the files may have changed since.
 	private readonly reads = new ReadRegistry();
 	private readonly runs = new OneRunAtATime();
+	// The effort of each run; absent when the client takes none.
+	private readonly effort: ConversationEffort<Effort> | undefined;
 	// The session its runs belong to when their options name none.
 	private readonly session: Session;
 
@@ -346,6 +382,7 @@ export class LLMAgent implements Agent {
 		onTranscript,
 		writeRoots,
 		compactor = compactionOff,
+		effortByComplexity,
 		restore,
 	}: {
 		llmClient: LLMClient;
@@ -377,6 +414,8 @@ export class LLMAgent implements Agent {
 		writeRoots?: readonly string[];
 		/** How the context is compacted. Defaults to off: only a context that no longer fits is. */
 		compactor?: Compactor;
+		/** The effort of a run by its complexity. Without it, every run has the client's own. */
+		effortByComplexity?: EffortByComplexity;
 		/**
 		 * What a snapshot of an agent held, to go on from in place of `messages`: its conversation,
 		 * its session, and how far it followed the history. Its reads are not restored.
@@ -412,6 +451,7 @@ export class LLMAgent implements Agent {
 		if (restore?.context && restore.context.source === llmClient.providerDataSource) {
 			this.contextTokens = restore.context.tokens;
 		}
+		this.effort = effortOf(llmClient, effortByComplexity, restore);
 		this.maxSteps = maxSteps;
 		this.autoApprove = autoApprove;
 		this.logger = logger;
@@ -459,6 +499,7 @@ export class LLMAgent implements Agent {
 			seenRevision: this.seenRevision,
 			history: this.historyId,
 			contextTokens: this.contextTokens,
+			effort: this.effort?.reached,
 			source: this.llmClient.providerDataSource,
 		});
 	}
@@ -594,7 +635,12 @@ export class LLMAgent implements Agent {
 		compactor: RecentCompactor,
 		runMessages: Message[],
 		after: number | undefined,
-		options: { signal: AbortSignal; tools: ToolDefinition[]; outgrown: boolean },
+		options: {
+			signal: AbortSignal;
+			tools: ToolDefinition[];
+			effort: Effort | undefined;
+			outgrown: boolean;
+		},
 	): Promise<CompactionOutcome> {
 		// The run's messages are not copied, so its prompt is found where it is.
 		const context = compactedContext([...this.conversation.contextAfter(after), ...runMessages]);
@@ -703,12 +749,14 @@ export class LLMAgent implements Agent {
 			context,
 			signal,
 			tools,
+			effort,
 			outgrown,
 			endsRun,
 		}: {
 			context: Message[];
 			signal: AbortSignal;
 			tools: ToolDefinition[];
+			effort: Effort | undefined;
 			outgrown: boolean;
 			endsRun: boolean;
 		},
@@ -719,7 +767,8 @@ export class LLMAgent implements Agent {
 
 		let response: LLMResponse;
 		try {
-			response = await this.llmClient.send(request, signal);
+			// At the run's effort, or the provider could not read the context from its cache.
+			response = await this.llmClient.send({ ...request, reasoningEffort: effort }, signal);
 		} catch (error) {
 			if (isAbortError(error)) throw error;
 			const failure = classifyProviderFailure(error, 'The context summary failed');
@@ -732,6 +781,7 @@ export class LLMAgent implements Agent {
 						context,
 						signal,
 						tools,
+						effort,
 						outgrown: true,
 						endsRun,
 					});
@@ -788,12 +838,14 @@ export class LLMAgent implements Agent {
 			step,
 			callback,
 			tools,
+			effort,
 			compactAt,
 		}: {
 			signal: AbortSignal;
 			step: number;
 			callback: Callback;
 			tools: ToolDefinition[];
+			effort: Effort | undefined;
 			compactAt: number | 'now' | undefined;
 		},
 	): Promise<{ response: LLMResponse; context: Message[] }> {
@@ -804,7 +856,10 @@ export class LLMAgent implements Agent {
 		]);
 		let response: LLMResponse;
 		try {
-			response = await this.llmClient.send({ context, tools, compactAt }, signal);
+			response = await this.llmClient.send(
+				{ context, tools, compactAt, reasoningEffort: effort },
+				signal,
+			);
 		} catch (error) {
 			const failure = classifyProviderFailure(error, 'The LLM call failed');
 			// A client turns some answers into errors, such as a stop at the context window. The
@@ -1404,6 +1459,8 @@ export class LLMAgent implements Agent {
 		seen: Seen,
 	): Promise<AgentResponse> {
 		const { signal, onProgress: callback = ignoreProgress } = options;
+		const complexity = complexityOf(options);
+		const effort = this.effort?.next(complexity);
 		const delegation = delegationOf(options);
 		const author = authorOf(options);
 		// A tool narrates through this without ever failing: a failing callback would reach
@@ -1452,6 +1509,7 @@ export class LLMAgent implements Agent {
 		seen.messages = () => [...this.conversation.contextAfter(after), ...runMessages];
 
 		try {
+			if (effort && complexity) emit({ type: 'effort', effort, complexity }, callback);
 			if (this.history) {
 				followed = await this.followHistory(this.history);
 				after = followed.turn;
@@ -1511,6 +1569,7 @@ export class LLMAgent implements Agent {
 				reads.commit();
 				if (followed) this.seenRevision = followed.latestRevision;
 				this.contextTokens = contextTokens;
+				if (effort) this.effort?.keep(effort);
 			};
 			// A run kept although it failed stops its agents first, and tells the next run what
 			// became of each one, which would otherwise wait for answers that never come.
@@ -1544,6 +1603,7 @@ export class LLMAgent implements Agent {
 					const compaction = await this.compactHarness(compactor, runMessages, after, {
 						signal,
 						tools,
+						effort,
 						outgrown,
 					});
 					tokens = addTokens(tokens, compaction.usage);
@@ -1578,6 +1638,7 @@ export class LLMAgent implements Agent {
 						step,
 						callback,
 						tools,
+						effort,
 						// The harness's own compactor leaves the provider's off.
 						compactAt: compactor.by === 'harness' ? undefined : outgrown ? 'now' : compactor.at,
 					});

@@ -3649,6 +3649,8 @@ continues, with `new`, and words its own question to the user from the earlier r
 
 tags: #mikode-harness #cost #prompt-caching
 
+partially superseded by: "An agent's effort follows the task's complexity, and only rises inside a conversation" (below) — the measurement was made, and settles whether the effort changes inside a conversation.
+
 **Decision:** the harness does not use Anthropic's per-message effort. It stays on the radar. It
 is reconsidered when it leaves beta, or when OpenAI offers an equivalent. Whether #201 changes
 the effort inside a conversation, or fixes it when the conversation starts, is decided from a
@@ -3891,3 +3893,55 @@ the response were checked first, and they do not hold enough to build the contex
   [#212](https://github.com/Mikode13/harness/issues/212).
 - What the agents of the consumer's own routes keep is not in it: the consumer built them, and
   restores each with its own snapshot.
+
+## An agent's effort follows the task's complexity, and only rises inside a conversation
+
+tags: #mikode-harness #cost #prompt-caching #routing
+
+**Decision:** a run can say how hard its task is, `RunOptions.complexity`: `trivial`, `simple`,
+`complex` or `very_complex`. An agent, or a role, with `effortByComplexity` takes its reasoning
+effort from it. Inside a conversation the effort only rises: it is the highest its runs asked for,
+kept in the conversation's snapshot. Without a policy, nothing changes. A router can estimate the
+complexity in the call that chooses the route, with `estimateComplexity`, which is off by default.
+
+**Context:** [#201](https://github.com/Mikode13/harness/issues/201) asked for an effort resolved
+for each run, and never stored, once a measurement said what a change costs.
+[The measurement](learnings.md#the-measurement-of-changing-the-effort-mid-conversation-2026-12-22)
+found that each change writes the conversation to the cache again, on both providers, which costs
+what the lower effort saves or more, and should cost more the longer the conversation. Lowering
+the effort therefore saves nothing. Raising it is paid for once, when a harder task may need it.
+
+**Alternatives considered:**
+
+- **An effort for each run, up or down,** as the issue asked. Not chosen by the maintainer: the
+  measurement shows it costs as much as it saves, or more.
+- **Fixing the effort when the conversation starts.** It never pays for a change, but a migration
+  asked for after a greeting would run at the greeting's effort. Not chosen by the maintainer.
+- **Keeping the highest complexity instead of the highest effort.** Not chosen: a run without a
+  complexity uses the configured effort, which no complexity stands for, and a later one could
+  then go below it.
+- **Taking the complexity of the request that started the job as the least of a continuation's,**
+  as the issue says. It takes that of the request it continues, which already holds the job's: a
+  job that starts simple and turns complex stays complex at its next "go on".
+- **Estimating by default.** Not chosen yet: another question in Jev's call could move the routes,
+  which `evals:router -- --complexity` is there to measure.
+
+**Consequences:**
+
+- After one very complex task, the trivial requests that follow in that conversation keep its
+  effort. A new conversation starts again from its first task.
+- A policy that lowers the effort as the complexity rises, counting the configured effort for a
+  complexity it leaves out, is refused, as is an effort the provider does not support, when the
+  agent is built.
+- The effort reached belongs to a provider's cache: a conversation restored on another provider
+  starts anew, and one restored on another model of the same provider keeps it.
+- `ConversationSnapshot` stays at version 1 with an optional `effort`, which only an agent with a
+  policy writes. An earlier release refuses a snapshot that has it, as an `InvalidSnapshotError`.
+- A `complexity` in the run's options wins over the router's estimate, which the response still
+  carries.
+- The record says the three apart: `route.complexity.estimate`, `route.complexity.effective`, and an
+  `effort` event for each agent. No reader needs them to be correct, so `runRecordVersion` stays. A
+  routed run that fails has no `route` in its record, so it keeps the effective complexity, in its
+  `effort` events, but not the estimate.
+- The margin of 0.075 that prefers the harder complexity is a constant apart from the routes' own,
+  and neither it nor the policies are calibrated yet.

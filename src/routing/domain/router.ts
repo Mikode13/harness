@@ -1,4 +1,16 @@
-import type { Agent, AgentResponse, RouteChoice, RunOptions } from '#src/agent/domain/agent';
+import type {
+	Agent,
+	AgentResponse,
+	RoutedComplexity,
+	RouteChoice,
+	RunOptions,
+} from '#src/agent/domain/agent';
+import {
+	complexityOf,
+	higherComplexity,
+	taskComplexities,
+	type TaskComplexity,
+} from '#src/agent/domain/complexity';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { snapshotInRun } from '#src/agent/domain/snapshot';
@@ -28,6 +40,8 @@ export interface RoutedExchange {
 	answer: string;
 	/** The route that ran it. Absent for an exchange the router did not run, such as an eval's context. */
 	route?: string;
+	/** How hard it was taken to be, when anything said so. */
+	complexity?: TaskComplexity;
 }
 
 /** What a decider judges: the request, the router's earlier exchanges, oldest first, and the routes. */
@@ -45,10 +59,14 @@ export interface RouteQuestion {
  * one, allowing half of 0.01 per probability for rounding to two decimals: 0.015 for two routes
  * and `none`. After a free-text clarification, omitting
  * `continues` leaves the job unresolved.
+ *
+ * `complexity`, which a decider may leave out, is how likely the request is of each complexity,
+ * as a distribution over the four. It never changes which route is chosen.
  */
 export interface RouteJudgement {
 	routes: Record<string, number>;
 	continues?: { earlier: number[]; fresh: number };
+	complexity?: Record<TaskComplexity, number>;
 }
 
 /**
@@ -82,6 +100,12 @@ const alsoLikely = 0.05;
  * the coding routes `fix` and `code-workflow` came within 0.01 to 0.05 of each other in its runs.
  */
 const nearlyTied = 0.075;
+/**
+ * Of the complexities this close to the likeliest, the hardest is taken: too little effort costs
+ * a redone task, too much only tokens. It starts at the routes' own margin, by the maintainer's
+ * choice, and is a constant of its own so each is calibrated apart.
+ */
+const nearlyAsComplex = 0.075;
 /** How far a probability rounded to two decimals can be from its value. */
 const roundingPerProbability = 0.005;
 /** At most this much of an earlier answer goes with a request that continues it. */
@@ -153,8 +177,14 @@ export class RouterAgent implements RoutingAgent {
 			session: { ...this.session },
 			exchanges: this.exchanges.map(exchange => {
 				const job = this.jobs.get(exchange);
-				const { request, answer, route } = exchange;
-				return { request, answer, route, ...(job === undefined ? {} : { job }) };
+				const { request, answer, route, complexity } = exchange;
+				return {
+					request,
+					answer,
+					route,
+					...(job === undefined ? {} : { job }),
+					...(complexity === undefined ? {} : { complexity }),
+				};
 			}),
 		};
 	}
@@ -201,19 +231,20 @@ export class RouterAgent implements RoutingAgent {
 				cause: 'A decider judges only the routes it is given.',
 			});
 		}
+		const complexity = choice.complexity?.effective;
 		let response: AgentResponse;
 		try {
-			response = await runRoute(route, decision.prompt, { ...options, session });
+			response = await runRoute(route, decision.prompt, { ...options, session, complexity });
 		} catch (error) {
 			// A route that stopped, such as on a provider that is unavailable, stays in the
 			// conversation with what stopped it, so the request that resumes it, maybe on other
 			// settings, continues its job. A cancelled run is the user's, and is not kept.
 			if (error instanceof RecoverableError || error instanceof UnrecoverableError) {
-				this.keep(decision, route.name, stoppedAnswer(error));
+				this.keep(decision, route.name, stoppedAnswer(error), complexity);
 			}
 			throw error;
 		}
-		this.keep(decision, route.name, response.response);
+		this.keep(decision, route.name, response.response, complexity);
 		return {
 			...response,
 			duration: secondsSince(started),
@@ -228,11 +259,16 @@ export class RouterAgent implements RoutingAgent {
 	 * grows the prompt nor hides the job from the decider. Its earlier answer goes only to the
 	 * route that runs it.
 	 */
-	private keep(decision: RouteDecision, route: string, answer: string): void {
+	private keep(
+		decision: RouteDecision,
+		route: string,
+		answer: string,
+		complexity: TaskComplexity | undefined,
+	): void {
 		const job =
 			decision.continues && (this.jobs.get(decision.continues) ?? decision.continues.request);
 		const request = job ? withJob(decision.request, job) : decision.request;
-		this.remember({ request, answer, route }, job);
+		this.remember({ request, answer, route, ...(complexity ? { complexity } : {}) }, job);
 	}
 
 	private remember(exchange: KeptExchange, job: string | undefined): void {
@@ -296,6 +332,8 @@ export interface RouteDecision {
 	request: string;
 	/** The earlier exchange it continues, when it continues one. */
 	continues?: RoutedExchange;
+	/** The decider's estimate of how hard it is, from the judgement that chose the route. */
+	estimate?: Record<TaskComplexity, number>;
 }
 
 /**
@@ -303,6 +341,38 @@ export interface RouteDecision {
  * evals run it on the router's cases without running the route.
  */
 export async function decide(
+	question: RouteQuestion,
+	decider: RouteDecider,
+	options: Pick<RunOptions, 'ask' | 'signal' | 'complexity'>,
+): Promise<RouteDecision> {
+	const given = complexityOf(options);
+	const decision = await decideRoute(question, decider, options);
+	const { choice, continues, estimate } = decision;
+	if (choice.decision === 'not_applicable') return decision;
+	const effective = given ?? effectiveComplexity(estimate, continues?.complexity);
+	if (effective === undefined) return decision;
+	const complexity: RoutedComplexity = { ...(estimate ? { estimate } : {}), effective };
+	return { ...decision, choice: { ...choice, complexity } };
+}
+
+/**
+ * How hard a request is taken to be: the hardest of the likeliest complexities, and at least as
+ * hard as the request it continues, so "yes, go on" after a hard task stays hard.
+ */
+function effectiveComplexity(
+	estimate: Record<TaskComplexity, number> | undefined,
+	continued: TaskComplexity | undefined,
+): TaskComplexity | undefined {
+	if (!estimate) return continued;
+	const best = Math.max(...Object.values(estimate));
+	const likely = taskComplexities.findLast(
+		complexity => estimate[complexity] >= best - nearlyAsComplex - 1e-9,
+	);
+	return likely && continued ? higherComplexity(likely, continued) : likely;
+}
+
+/** The route for a request, with the decider's own estimate of how hard it is. */
+async function decideRoute(
 	question: RouteQuestion,
 	decider: RouteDecider,
 	{ ask, signal }: Pick<RunOptions, 'ask' | 'signal'>,
@@ -325,6 +395,7 @@ export async function decide(
 				prompt,
 				request: question.request,
 				continues: asked.exchange,
+				...estimated(again),
 			};
 		}
 		// An answer in the user's own words is judged against the requests the question offered, so
@@ -343,6 +414,7 @@ export async function decide(
 			prompt: exchange ? withEarlier(words, exchange) : words,
 			request: words,
 			...(exchange ? { continues: exchange } : {}),
+			...estimated(again),
 		};
 	}
 
@@ -352,8 +424,19 @@ export async function decide(
 	// The earlier request goes with it even to the route that ran it: that route's latest turn may
 	// be another job's, and a workflow keeps no conversation between runs.
 	const { exchange } = continued;
-	if (!exchange) return { choice, prompt: request, request };
-	return { choice, prompt: withEarlier(request, exchange), request, continues: exchange };
+	const estimate = estimated(judgement);
+	if (!exchange) return { choice, prompt: request, request, ...estimate };
+	return {
+		choice,
+		prompt: withEarlier(request, exchange),
+		request,
+		continues: exchange,
+		...estimate,
+	};
+}
+
+function estimated({ complexity }: RouteJudgement): Pick<RouteDecision, 'estimate'> {
+	return complexity ? { estimate: complexity } : {};
 }
 
 function unclearJob(request: string, confidence: number): RouteDecision {
@@ -387,7 +470,7 @@ async function judge(
 	if (!read) {
 		throw new UnrecoverableError('The router got a judgement it cannot read', {
 			cause:
-				'Expected a probability distribution over the routes and none, and, if supplied, over the earlier requests and fresh.',
+				'Expected a probability distribution over the routes and none, and, if supplied, one over the earlier requests and fresh, and one over the complexities.',
 		});
 	}
 	return read;
@@ -399,25 +482,46 @@ async function judge(
  */
 function readJudgement(judgement: unknown, question: RouteQuestion): RouteJudgement | undefined {
 	if (typeof judgement !== 'object' || judgement === null) return undefined;
-	const { routes, continues } = judgement as { routes?: unknown; continues?: unknown };
-	if (typeof routes !== 'object' || routes === null || Array.isArray(routes)) return undefined;
-
-	const names = new Set([...question.routes.map(({ name }) => name), noRoute]);
-	const entries: [string, number][] = [];
-	for (const [name, probability] of Object.entries(routes)) {
-		if (!names.delete(name) || !isProbability(probability)) return undefined;
-		entries.push([name, probability]);
-	}
-	const read = Object.fromEntries(entries);
-	if (names.size > 0 || !sumsToOne(Object.values(read))) return undefined;
-	if (continues === undefined) return { routes: read };
+	const { routes, continues, complexity } = judgement as {
+		routes?: unknown;
+		continues?: unknown;
+		complexity?: unknown;
+	};
+	const routeScores = readDistribution(routes, [
+		...question.routes.map(({ name }) => name),
+		noRoute,
+	]);
+	if (!routeScores) return undefined;
+	const estimate =
+		complexity === undefined ? undefined : readDistribution(complexity, taskComplexities);
+	if (complexity !== undefined && !estimate) return undefined;
+	const read = { routes: routeScores, ...(estimate ? { complexity: estimate } : {}) };
+	if (continues === undefined) return read;
 	if (typeof continues !== 'object' || continues === null) return undefined;
 	const { earlier: likely, fresh } = continues as { earlier?: unknown; fresh?: unknown };
 	if (!Array.isArray(likely) || likely.length !== question.earlier.length) return undefined;
 	const earlier = Array.from<unknown>(likely);
 	if (!earlier.every(isProbability) || !isProbability(fresh)) return undefined;
 	if (!sumsToOne([...earlier, fresh])) return undefined;
-	return { routes: read, continues: { earlier, fresh } };
+	return { ...read, continues: { earlier, fresh } };
+}
+
+/** A probability for each of `labels`, and nothing else, that total one; or nothing. */
+function readDistribution<Label extends string>(
+	value: unknown,
+	labels: readonly Label[],
+): Record<Label, number> | undefined {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+	const missing = new Set<string>(labels);
+	const entries: [string, number][] = [];
+	for (const [label, probability] of Object.entries(value)) {
+		if (!missing.delete(label) || !isProbability(probability)) return undefined;
+		entries.push([label, probability]);
+	}
+	if (missing.size > 0 || !sumsToOne(entries.map(([, probability]) => probability))) {
+		return undefined;
+	}
+	return Object.fromEntries(entries) as Record<Label, number>;
 }
 
 function isProbability(value: unknown): value is number {
