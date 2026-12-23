@@ -15,7 +15,7 @@ import {
  * (harness#17) must get right, written before the router exists. Each case gives a request, the
  * conversation before it and the routes on offer, and says which decisions are acceptable.
  * `pnpm run evals:router` runs selection alone on them, through `scoreRouterCase`; running
- * `bugfix` and `complex` end to end through the route it chose is still to come.
+ * `bugfix` and `event-log` end to end through the route it chose is still to come.
  */
 
 const route = z.strictObject({

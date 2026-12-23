@@ -9,6 +9,7 @@ import {
 	type Side,
 	sideOf,
 } from './lib/compare.ts';
+import { currentTaskName } from './lib/tasks.ts';
 
 const usage = `pnpm run evals:compare -- <before> <after>
 pnpm run evals:compare -- <before> [<before>...] vs <after> [<after>...]
@@ -37,9 +38,11 @@ if (
 const read = (folder: string): Measurement => ({
 	folder,
 	meta: JSON.parse(readFileSync(join(folder, 'meta.json'), 'utf8')) as Measurement['meta'],
-	summaries: JSON.parse(
-		readFileSync(join(folder, 'summary.json'), 'utf8'),
-	) as Measurement['summaries'],
+	summaries: Object.fromEntries(
+		Object.entries(
+			JSON.parse(readFileSync(join(folder, 'summary.json'), 'utf8')) as Measurement['summaries'],
+		).map(([task, runs]) => [currentTaskName(task), runs]),
+	),
 });
 
 // Two commits hold the same harness when git sees no change to src/ between them.

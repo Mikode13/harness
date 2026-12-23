@@ -27,6 +27,8 @@ export interface RunSummary {
 	mutantsKilled?: number;
 	/** The reviewer approved a result that fails. */
 	falseApproval?: boolean;
+	/** The reasoning effort of each agent, prompt by prompt, or case by case in a review. */
+	efforts?: Record<string, string>[];
 	seconds: number;
 }
 
@@ -68,6 +70,7 @@ export function summaryOf(result: EvalResult): RunSummary {
 					? { mutantsKilled: mutants.baselinePassed ? mutants.killed.length / total : 0 }
 					: {}),
 				falseApproval: result.falseApproval,
+				efforts: result.prompts.map(prompt => prompt.metrics.efforts),
 				seconds: result.prompts.reduce((sum, prompt) => sum + prompt.seconds, 0),
 			};
 		}
@@ -77,6 +80,7 @@ export function summaryOf(result: EvalResult): RunSummary {
 				...usageOf([result.metrics]),
 				...(result.coverage === undefined ? {} : { coverage: result.coverage }),
 				planProduced: result.plan !== undefined,
+				efforts: [result.metrics.efforts],
 				seconds: result.seconds,
 			};
 		case 'review':
@@ -87,6 +91,7 @@ export function summaryOf(result: EvalResult): RunSummary {
 				completed: result.completed,
 				recall: result.recall,
 				falseAlarms: result.falseAlarms,
+				efforts: result.cases.map(each => each.metrics.efforts),
 				seconds: result.cases.reduce((sum, each) => sum + each.seconds, 0),
 			};
 	}

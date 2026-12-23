@@ -2,6 +2,7 @@
 	"kind": "task",
 	"description": "Code whose tests pass but which fails tsc and the strict lint: the command loop that cost the most in October. Cents.",
 	"prompts": ["prompt.txt"],
+	"complexities": ["simple"],
 	"hidden": "hidden",
 	"forbidden": [
 		"eslint-disable",

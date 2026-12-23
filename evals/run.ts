@@ -17,6 +17,7 @@ import {
 	runReview,
 	runTask,
 	type RunSettings,
+	withEffortPolicies,
 } from './lib/runners.ts';
 import { acceptanceOf, describeAcceptance } from './lib/compare.ts';
 import { type EvalResult, failuresOf, type RunSummary, summaryOf } from './lib/summary.ts';
@@ -27,6 +28,7 @@ const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile defaul
                   [--path workflow|agent] [--model provider:model:effort]
                   [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
                   [--pause-minutes <n>] [--efforts <effort>,<effort>,...]
+                  [--effort-policy [role=]<complexity>:<effort>,...]...
                   [--cache-lifetime [role=]5m|1h]...
                   [--keep-workspaces] [--skip-preflight]
 
@@ -37,6 +39,10 @@ every role, and that agent, on one model; --role puts one role on its own, after
 --efforts, with --path agent, gives that agent one effort for each of a task's prompts, and builds
 it again from its saved conversation before each prompt after the first: what changing the effort
 mid-conversation costs through the cache, against the same efforts all alike.
+--effort-policy gives every role, or role= that one, an effort for tasks of each complexity, such as
+trivial:low,simple:medium,complex:high,very_complex:xhigh; a complexity left out keeps
+the role's effort, and the efforts must not fall as the complexity rises. How
+hard each prompt is, trivial, simple, complex or very_complex, is in its task.
 --cache-lifetime 1h keeps the cache of every role on Anthropic for an hour, and role=1h that
 role's, priced at the hour-long write; the others keep five minutes.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
@@ -60,6 +66,7 @@ const { values } = parseArgs({
 		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
 		efforts: { type: 'string' },
+		'effort-policy': { type: 'string', multiple: true },
 		'cache-lifetime': { type: 'string', multiple: true },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },
@@ -93,6 +100,11 @@ const path = paths.find(each => each === values.path) ?? fail(`Unknown path ${va
 let roles: ReturnType<typeof rolesFromArguments>;
 try {
 	roles = rolesFromArguments(values.model, values.role);
+	roles = withEffortPolicies(values['effort-policy'] ?? [], {
+		profile,
+		path,
+		...(roles ? { roles } : {}),
+	});
 } catch (error) {
 	fail(error instanceof Error ? error.message : String(error));
 }
@@ -118,6 +130,9 @@ const givenEfforts = values.efforts?.split(',');
 let efforts: RunSettings['efforts'];
 if (givenEfforts !== undefined) {
 	if (path !== 'agent') fail('--efforts needs --path agent');
+	if (values['effort-policy']) {
+		fail('--efforts gives each prompt its effort, and --effort-policy its complexity: give one');
+	}
 	// Checked now: the agent is built again for each prompt, so a wrong one would fail only after
 	// the prompts before it were paid for.
 	const { provider } = rolesOf({ profile, ...(roles ? { roles } : {}) }).executor;

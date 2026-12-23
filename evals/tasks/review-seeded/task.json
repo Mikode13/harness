@@ -1,9 +1,10 @@
 {
 	"kind": "review",
 	"description": "The reviewer alone on four known versions of one change: one correct, three with a seeded bug that the visible tests miss. Measures bugs found and correct changes rejected. Cents.",
-	"repo": "../complex/repo",
-	"overlays": ["../complex/reference"],
+	"repo": "../event-log/repo",
+	"overlays": ["../event-log/reference"],
 	"prompts": ["prompt.txt"],
+	"complexities": ["complex"],
 	"hidden": "hidden",
 	"review": {
 		"plan": {

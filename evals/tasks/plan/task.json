@@ -1,7 +1,8 @@
 {
 	"kind": "plan",
-	"description": "The planner alone on the event log of complex: the orchestrator stops when it asks to carry out the plan, and the judges check the plan against what it must cover. Cents.",
-	"repo": "../complex/repo",
-	"prompts": ["../complex/prompt.txt"],
+	"description": "The planner alone on the prompt of event-log: the orchestrator stops when it asks to carry out the plan, and the judges check the plan against what it must cover. Cents.",
+	"repo": "../event-log/repo",
+	"prompts": ["../event-log/prompt.txt"],
+	"complexities": ["very_complex"],
 	"checklist": "checklist.txt"
 }

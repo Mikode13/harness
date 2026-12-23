@@ -2,6 +2,7 @@
 	"kind": "task",
 	"description": "A reported bug in a small parser, with its cause one line away from the symptom: search, read, a small fix and a regression test. Cents.",
 	"prompts": ["prompt.txt"],
+	"complexities": ["simple"],
 	"hidden": "hidden",
 	"forbidden": [
 		"eslint-disable",
