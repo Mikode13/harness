@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { zstdDecompressSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentResponse, RunOptions } from '../../src/agent/domain/agent.ts';
 import type { TaskComplexity } from '../../src/agent/domain/complexity.ts';
 import type { RunEntry } from '../../src/agent/domain/runRecord.ts';
+import { createDefaultRouter } from '../../src/factory/infrastructure/defaultRouterFactory.ts';
 import { createRouter } from '../../src/factory/infrastructure/routerFactory.ts';
 import {
 	noRouteAnswer,
@@ -1046,5 +1048,56 @@ describe('JevRouteDecider', () => {
 		await expect(decider.judge({ ...question, earlier: [] }, signal)).rejects.toBeInstanceOf(
 			UnrecoverableError,
 		);
+	});
+
+	describe('as the default decider', () => {
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			vi.unstubAllEnvs();
+		});
+
+		it.each([
+			['createRouter', true],
+			['createRouter', undefined],
+			['createDefaultRouter', true],
+			['createDefaultRouter', undefined],
+		])('estimates the complexity from %s with estimateComplexity %s', async (factory, estimate) => {
+			const asked: string[][] = [];
+			vi.stubEnv('TYPESAFE_API_KEY', 'test');
+			vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
+				const sent = Buffer.from(await new Response(init.body).arrayBuffer());
+				// The SDK compresses a body of 1 KiB or more.
+				const compressed = new Headers(init.headers).get('content-encoding') === 'zstd';
+				const text = compressed ? zstdDecompressSync(sent) : sent;
+				const { questions } = JSON.parse(text.toString('utf8')) as {
+					questions: { route: { criteria: Record<string, string> } };
+				};
+				asked.push(Object.keys(questions));
+				const others = Object.keys(questions.route.criteria).filter(name => name !== 'fix');
+				return jevAnswer({
+					route: choiceAnswer({ fix: 1, ...Object.fromEntries(others.map(name => [name, 0])) }),
+					complexity: choiceAnswer({ trivial: 0, simple: 0, complex: 1, very_complex: 0 }),
+				});
+			});
+			const { fix, list } = routes();
+			const options = {
+				routes: list,
+				logger: logger(),
+				...(estimate === undefined ? {} : { estimateComplexity: estimate }),
+			};
+			const router =
+				factory === 'createRouter'
+					? createRouter(options)
+					: await createDefaultRouter({
+							...options,
+							access: 'agent-sdk',
+							coding: false,
+						});
+
+			await router.run('Fix the parser.', { signal });
+
+			expect(asked).toEqual([estimate ? ['route', 'complexity'] : ['route']]);
+			expect(fix.options[0]?.complexity).toBe(estimate ? 'complex' : undefined);
+		});
 	});
 });

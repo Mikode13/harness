@@ -22,12 +22,24 @@ export function effortOf(
 			'This model client takes no reasoning effort; leave effortByComplexity out',
 		);
 	}
-	// Another provider has none of the conversation in its cache, so it starts at any effort.
-	const kept = restore?.effort?.source === client.providerDataSource ? restore?.effort : undefined;
 	return new ConversationEffort({
 		configured: reasoningEffort,
 		policy,
 		check,
-		reached: kept?.reached,
+		reached: reachedOn(client.providerDataSource, reasoningEffort, restore),
 	});
+}
+
+/**
+ * The effort a restored conversation reached on this provider: the one it kept or, when it ran
+ * there without a policy, the configured one. Another provider has none of the conversation in
+ * its cache, so there it starts at any effort.
+ */
+function reachedOn(
+	source: string | undefined,
+	configured: Effort,
+	restore: RestoredConversation | undefined,
+): Effort | undefined {
+	if (restore?.effort) return restore.effort.source === source ? restore.effort.reached : undefined;
+	return restore?.context && restore.context.source === source ? configured : undefined;
 }

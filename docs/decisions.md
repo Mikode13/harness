@@ -3935,6 +3935,8 @@ the effort therefore saves nothing. Raising it is paid for once, when a harder t
   agent is built.
 - The effort reached belongs to a provider's cache: a conversation restored on another provider
   starts anew, and one restored on another model of the same provider keeps it.
+- A conversation that ran without a policy, restored on the same provider by an agent with one, has
+  reached that agent's configured effort: its snapshot does not say which effort it ran at.
 - `ConversationSnapshot` stays at version 1 with an optional `effort`, which only an agent with a
   policy writes. An earlier release refuses a snapshot that has it, as an `InvalidSnapshotError`.
 - A `complexity` in the run's options wins over the router's estimate, which the response still

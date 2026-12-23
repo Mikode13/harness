@@ -191,6 +191,25 @@ describe('an agent on a model API', () => {
 		await expect(efforts('b')).resolves.toEqual(['low']);
 	});
 
+	it('goes no lower than the configured effort where the conversation ran without a policy', async () => {
+		const first = new LLMAgent({ llmClient: new EffortClient('a', textResponse('1')) });
+		await first.run('Go', { signal });
+		const efforts = async (source: string) => {
+			const client = new EffortClient(source, textResponse('2'), textResponse('3'));
+			const agent = new LLMAgent({
+				llmClient: client,
+				effortByComplexity: policy,
+				restore: readConversationSnapshot(first.snapshot()),
+			});
+			await agent.run('Go', { signal, complexity: 'trivial' });
+			await agent.run('Go', { signal, complexity: 'very_complex' });
+			return client.efforts;
+		};
+
+		await expect(efforts('a')).resolves.toEqual(['high', 'xhigh']);
+		await expect(efforts('b')).resolves.toEqual(['low', 'xhigh']);
+	});
+
 	it('summarizes its context at the effort of the run, which its cache was written at', async () => {
 		const large = { usage: { inputTokens: 100 } };
 		const client = new EffortClient(

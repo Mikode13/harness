@@ -53,7 +53,7 @@ export interface ConversationSnapshot {
 	/**
 	 * The highest reasoning effort the conversation reached on the provider labelled `source`, for
 	 * an agent with `effortByComplexity`: restored on the same one, it goes no lower. Absent for
-	 * an agent without that policy.
+	 * an agent without that policy, whose runs all had its configured effort.
 	 */
 	effort?: { reached: Effort; source?: string };
 }

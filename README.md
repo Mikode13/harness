@@ -657,7 +657,8 @@ await agent.run('Fix the typo in the title.', { signal, complexity: 'trivial' })
 - **Inside a conversation the effort only rises.** Another effort makes the provider write the
   conversation to its cache again, which costs more than a lower effort saves. A trivial request
   after a very complex one keeps the higher effort. A snapshot holds the effort reached, and an
-  agent restored on the same provider goes on from it.
+  agent restored on the same provider goes on from it. A conversation that ran there without
+  `effortByComplexity` goes on from the `reasoningEffort` of the agent that restores it.
 - An effort the provider does not support, or a policy that lowers the effort as the complexity
   rises, throws `InvalidAgentConfigError` when the agent is built.
 - `complexity` reaches every role of an orchestrator and every stage of a workflow, but not the
