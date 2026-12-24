@@ -346,7 +346,8 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 	 * sends follow its provider, and the committer the executor's, on that provider's cheaper
 	 * model, as they do by default; the summary of what the user undid comes from the planner's
 	 * provider for every role. A model or effort the provider does not support is refused when
-	 * the role is built.
+	 * the role is built. Each role of the default mix has an `effortByComplexity`; a role named
+	 * here has only the one it is given.
 	 */
 	roles?: RoleModels;
 	/**
@@ -567,12 +568,47 @@ function llmClientFor(
  * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost 41% to
  * 70% less than the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) on every task, and kept its
  * quality once the roles were told to fix the defect a failing check points at; GPT-6 Luna in
- * place of GPT-5.6 Luna changed neither the quality nor, but on `complex`, the cost.
+ * place of GPT-5.6 Luna changed neither the quality nor, but on `event-log`, the cost.
+ *
+ * A run that says how hard its task is moves their efforts. On the evals, `medium` cost less on
+ * most simple tasks and passed as many; `high` was enough to execute a harder one; and a reviewer
+ * at `xhigh` is kept for the hardest, where it costs the most. No task measured `trivial`, so it
+ * goes no lower than `simple`.
  */
 const llmDefaultRoles = {
-	planner: { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'high' },
-	executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'xhigh' },
-	reviewer: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' },
+	planner: {
+		provider: 'openai',
+		model: 'gpt-6.2-sol',
+		reasoningEffort: 'high',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'high',
+		},
+	},
+	executor: {
+		provider: 'openai',
+		model: 'gpt-6-luna',
+		reasoningEffort: 'xhigh',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'xhigh',
+		},
+	},
+	reviewer: {
+		provider: 'anthropic',
+		model: 'sonnet',
+		reasoningEffort: 'high',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'xhigh',
+		},
+	},
 } as const satisfies Record<'planner' | 'executor' | 'reviewer', Role>;
 
 /**

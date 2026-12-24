@@ -182,7 +182,13 @@ describe('runTask on the agent path with an effort for each prompt', () => {
 			...settings(),
 			path: 'agent',
 			roles: {
-				executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'medium' },
+				executor: {
+					provider: 'openai',
+					model: 'gpt-6-luna',
+					reasoningEffort: 'xhigh',
+					// As the default mix has one: the efforts given are the ones measured.
+					effortByComplexity: { trivial: 'medium', simple: 'medium' },
+				},
 			},
 			efforts,
 			pauseMinutes: 0,

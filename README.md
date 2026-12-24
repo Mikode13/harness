@@ -216,7 +216,8 @@ each role it names, as on `createLLMOrchestrator`. On Anthropic, Claude Opus 5.5
 and Claude Haiku 5.5 executes at `xhigh`, as `gpt-5.6-sol` and `gpt-5.6-luna` do on OpenAI.
 `createLLMOrchestrator` without a provider has a mix of its own, which the Agent SDKs cannot run:
 `gpt-6.2-sol` plans at `high`, `gpt-6-luna` executes at `xhigh` and Claude Sonnet 5.5 reviews at
-`high`.
+`high`. A run that says how hard its task is
+[changes those efforts](#reasoning-effort-by-task-complexity).
 
 The optional `agent` field on an event identifies the orchestrator role that produced
 it (`planner`, `executor`, or `reviewer`). The optional `summary` on a `tool` event
@@ -433,13 +434,13 @@ const { response, route } = await router.run('Why does the parser test fail?', {
   (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
   sum to 1 within 0.005 per value, the most that rounding each to two decimals moves the total.
   Invalid scores end the run with an `UnrecoverableError`.
-- `estimateComplexity: true` has Jev also estimate how hard each request is, in the same call.
+- Jev also estimates how hard each request is, in the same call.
   The router takes the likeliest complexity, or the hardest of those within 0.075 of it, and at
   least that of the request it continues, so "yes, go on" after a migration is as hard as the
   migration. The route runs with it as its `complexity`, unless the run's options give one, which
-  wins. `route.complexity` in the response has the `estimate` and the `effective` one. It is off by
-  default, and never changes which route runs. A custom decider returns `complexity`, a
-  probability for each of the four, or leaves it out.
+  wins. `route.complexity` in the response has the `estimate` and the `effective` one. The router
+  chooses the route without it, and `estimateComplexity: false` turns it off. A custom decider
+  returns `complexity`, a probability for each of the four, or leaves it out.
 
 #### The routes every conversation starts from
 
@@ -474,7 +475,8 @@ const router = await createDefaultRouter({
   `reviewer`, each it names, with the models of `createLLMAgent` on the model API and of
   `createAgent` on the Agent SDK. With `provider`, a role on the other provider is refused, so
   `provider` keeps every default route on one provider. A role's `effortByComplexity` picks its
-  effort from the request's complexity, which `estimateComplexity: true` has the router estimate.
+  effort from the complexity the router estimates. The roles of the model API's default mix have
+  one; a role named here has only the one you give it.
 - `autoApprove` reaches only coding. On the model API it approves the edits the workspace
   already allows and runs no command; on the Agent SDKs it is their permission bypass, Codex's
   `danger-full-access` and Claude's `bypassPermissions`.
@@ -666,7 +668,19 @@ await agent.run('Fix the typo in the title.', { signal, complexity: 'trivial' })
 - A run given a `complexity` narrates an `effort` event as each agent starts, with the effort it
   uses, policy or not, so you can see what a policy would act on before you set one.
 
-A router can estimate the complexity for you: see
+The roles `createLLMOrchestrator` runs without a `provider` have a policy already:
+
+| Complexity          | Planner  | Executor | Reviewer |
+| ------------------- | -------- | -------- | -------- |
+| `trivial`, `simple` | `medium` | `medium` | `medium` |
+| `complex`           | `high`   | `high`   | `high`   |
+| `very_complex`      | `high`   | `xhigh`  | `xhigh`  |
+| none given          | `high`   | `xhigh`  | `high`   |
+
+A role you name in `roles` has only the `effortByComplexity` you give it. The roles of one
+`provider`, those of `createOrchestrator` and a router's `chat` have none by default.
+
+A router with the default decider estimates the complexity for you: see
 [Routing a request](#routing-a-request-to-an-agent-or-a-workflow).
 
 ### Authentication

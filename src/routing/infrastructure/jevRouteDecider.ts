@@ -49,7 +49,7 @@ export class JevRouteDecider implements RouteDecider {
 	private readonly config: Pick<TypeSafeClientConfig, 'apiKey' | 'fetch' | 'retry' | 'compression'>;
 
 	/**
-	 * @param estimateComplexity whether it also says how hard each request is.
+	 * @param estimateComplexity whether it also says how hard each request is; `createRouter` defaults it.
 	 * @param config for the tests: the SDK's `apiKey`, `fetch`, `retry` and `compression`.
 	 */
 	constructor({
