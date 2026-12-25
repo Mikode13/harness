@@ -30,8 +30,9 @@ export interface CreateRouterOptions {
 	 * Has the default decider, Jev, also estimate how hard each request is, in the same call. The
 	 * route then runs with that `RunOptions.complexity`, which an agent with `effortByComplexity`
 	 * picks its reasoning effort from, and `AgentResponse.route` says it. A request that continues
-	 * an earlier one is at least as hard as that one was. Defaults to `false`. Refused beside a
-	 * `decider`, which gives an estimate, or not, by itself.
+	 * an earlier one is at least as hard as that one was. Defaults to `true`; `false` leaves every
+	 * agent at its configured effort, unless a run's options give a complexity. `true` is refused
+	 * beside a `decider`, which gives an estimate, or not, by itself.
 	 */
 	estimateComplexity?: boolean;
 	/**
@@ -54,7 +55,7 @@ export interface CreateRouterOptions {
  * a fresh router's `restore` goes on from.
  *
  * @throws {InvalidAgentConfigError} for no routes, a route with a blank name or description, one
- * named `none`, or two with one name, and for `estimateComplexity` beside a `decider`.
+ * named `none`, or two with one name, and for `estimateComplexity: true` beside a `decider`.
  * @throws {InvalidSnapshotError} for a `restore` that is not a whole, valid snapshot, and
  * `UnsupportedSnapshotVersionError` for one of a version this release does not restore.
  */
@@ -67,13 +68,13 @@ export function createRouter({ restore, ...options }: CreateRouterOptions): Rout
  * The router `createRouter` returns, with the `RouterAgent` inside it, whose routes the default
  * router replaces between runs.
  *
- * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects, or `estimateComplexity`
+ * @throws {InvalidAgentConfigError} for routes `checkRoutes` rejects, or `estimateComplexity: true`
  * beside a `decider`.
  */
 export function buildRouter({
 	routes,
 	decider,
-	estimateComplexity = false,
+	estimateComplexity,
 	earlier,
 	logger = new Logger(),
 }: Omit<CreateRouterOptions, 'restore'> & { earlier: RestoredRouting | undefined }): {
@@ -87,7 +88,7 @@ export function buildRouter({
 	}
 	const router = new RouterAgent({
 		routes,
-		decider: decider ?? new JevRouteDecider({ estimateComplexity }),
+		decider: decider ?? new JevRouteDecider({ estimateComplexity: estimateComplexity ?? true }),
 		earlier,
 	});
 	return { agent: new RecordingRoutingAgent(router, logger), router };

@@ -1057,10 +1057,12 @@ describe('JevRouteDecider', () => {
 		});
 
 		it.each([
-			['createRouter', true],
 			['createRouter', undefined],
-			['createDefaultRouter', true],
+			['createRouter', true],
+			['createRouter', false],
 			['createDefaultRouter', undefined],
+			['createDefaultRouter', true],
+			['createDefaultRouter', false],
 		])('estimates the complexity from %s with estimateComplexity %s', async (factory, estimate) => {
 			const asked: string[][] = [];
 			vi.stubEnv('TYPESAFE_API_KEY', 'test');
@@ -1096,8 +1098,9 @@ describe('JevRouteDecider', () => {
 
 			await router.run('Fix the parser.', { signal });
 
-			expect(asked).toEqual([estimate ? ['route', 'complexity'] : ['route']]);
-			expect(fix.options[0]?.complexity).toBe(estimate ? 'complex' : undefined);
+			const estimated = estimate ?? true;
+			expect(asked).toEqual([estimated ? ['route', 'complexity'] : ['route']]);
+			expect(fix.options[0]?.complexity).toBe(estimated ? 'complex' : undefined);
 		});
 	});
 });

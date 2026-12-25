@@ -1031,3 +1031,75 @@ Means per session:
   there is more to write again.
 - **What changed:** an agent's effort
   [only rises inside a conversation](decisions.md#an-agents-effort-follows-the-tasks-complexity-and-only-rises-inside-a-conversation).
+
+## The measurement of an effort for each complexity (2026-12-24)
+
+The maintainer measured, for [#201](https://github.com/Mikode13/harness/issues/201), an effort
+policy on the default mix (GPT-6.2 Sol planning, GPT-6 Luna executing, Sonnet reviewing) at
+`44e7d46`, three runs of each task without pauses. The results, in `evals/results/`:
+
+- The configured efforts, `high`, `xhigh` and `high`: `2026-12-23T16-39-17-543Z-default-workflow`,
+  and `2026-12-24T02-53-25-534Z-default-workflow` for `session` and `strict-lint`.
+- `trivial:low,simple:medium,complex:high,very_complex:xhigh` for every role:
+  `2026-12-24T03-13-23-168Z-default-workflow`, and `2026-12-23T17-55-28-966Z-default-workflow` for
+  `plan`.
+- Every role at `high`, on `event-log`: `2026-12-24T11-50-00-242Z-default-workflow`.
+
+The Anthropic account ran out of credit on 2026-12-23, so nothing else of that day's results that
+needed the reviewer counts.
+
+Means per run, from the configured efforts to the policy:
+
+| Task          | What changed                    | Cost             | Seconds    | Accepted |
+| ------------- | ------------------------------- | ---------------- | ---------- | -------- |
+| `session`     | every role to `medium`          | $0.186 to $0.135 | 204 to 141 | 3 to 3   |
+| `strict-lint` | every role to `medium`          | $0.112 to $0.088 | 160 to 124 | 3 to 3   |
+| `bugfix`      | every role to `medium`          | $0.052 to $0.063 | 45 to 81   | 3 to 3   |
+| `big-docs`    | the executor to `high`          | $0.133 to $0.126 | 144 to 114 | 3 to 3   |
+| `event-log`   | planner and reviewer to `xhigh` | $0.278 to $0.470 | 597 to 697 | 2 to 3   |
+
+### A lower effort saved on simple tasks, and most of it was the planner's
+
+- **What happened:** at `medium`, `session` and `strict-lint` cost 27 % and 22 % less, past the
+  spread, with every run accepted. `bugfix` cost more.
+- **Evidence:**
+  - The planner's share, its explorers left out, went from $0.115 to $0.076 on `session` and from
+    $0.063 to $0.051 on `strict-lint`.
+  - In `bugfix`, one run asked the reviewer again after an answer that was not valid JSON, and in
+    two the planner wrote 2.4k and 3.3k tokens, against 0.8k in the third.
+  - The judges' mean grade on `strict-lint` went from 0.68 to 0.60, inside the spread.
+
+### The executor did as well at `high` as at `xhigh`
+
+- **What happened:** on `big-docs` it took 21 % less time at the same cost and quality. On
+  `event-log`, with every role at `high`, a run cost $0.245 against $0.278 and took 467 s against
+  597 s, with two runs of three accepted on each side.
+
+### A reviewer at `xhigh` may catch what one at `high` approves
+
+- **What happened:** on `event-log`, with the planner and the reviewer at `xhigh`, no run was
+  approved with failing tests, against two of the six with the reviewer at `high`.
+- **Evidence:**
+  - The reviewer's share went from $0.141 to $0.311 a run, and its rounds from 2.7 to 4.7.
+  - Each of the three runs graded as high as the best of the other six, 0.82, or higher.
+  - A run cost 80 % more than the mean of those six, and an accepted solution 20 % more.
+- **What it does not show:** that it is the reviewer's effort, as the planner's rose too, or that
+  it holds beyond nine runs.
+
+### A planner at `xhigh` covered no more
+
+- **What happened:** on `plan`, the median coverage was 1 at both efforts, and the median cost
+  $0.075 at `high` and $0.089 at `xhigh`, inside the spread.
+
+### Asking Jev for the complexity moved no route
+
+- **What happened:** `evals:router`, held-out cases included, decided 20 of 21 right with the
+  estimate and without it, with the same route in every case
+  (`2026-12-23T16-36-38-384Z-router` and `2026-12-23T16-36-43-253Z-router`). The one it missed was
+  `hinted-job-readme`, known since 2026-12-13.
+- **What it does not show:** whether the estimates are right, as the cases do not say how hard each
+  one is. Jev called `large-feature`, a short version of `event-log`, `complex`, where the task is
+  labelled `very_complex`.
+
+**What changed:**
+[the default mix has an effort for each complexity, and the router estimates it](decisions.md#the-default-mix-has-an-effort-for-each-complexity-and-the-router-estimates-it).

@@ -641,7 +641,8 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 		createLLMAgent(provider, {
 			model,
 			reasoningEffort,
-			...(effortByComplexity ? { effortByComplexity } : {}),
+			// `--efforts` gives each prompt its effort, so the role's own policy must not move it.
+			...(effortByComplexity && !settings.efforts ? { effortByComplexity } : {}),
 			...(settings.cacheLifetimes?.executor
 				? { cacheLifetime: settings.cacheLifetimes.executor }
 				: {}),

@@ -117,7 +117,11 @@ export interface CreateDefaultRouterOptions extends ExecutionSettings {
 	 * whatever `provider`, `providers` and `roles` say.
 	 */
 	decider?: RouteDecider;
-	/** Has the default decider say how hard each request is; see `CreateRouterOptions.estimateComplexity`. */
+	/**
+	 * Whether the default decider also says how hard each request is, which the roles of the
+	 * default mix pick their effort from; see `CreateRouterOptions.estimateComplexity`. Defaults
+	 * to `true`.
+	 */
 	estimateComplexity?: boolean;
 	/**
 	 * A snapshot an earlier router's `snapshot()` took, parsed from the JSON it was stored as, to

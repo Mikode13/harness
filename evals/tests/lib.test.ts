@@ -502,7 +502,7 @@ describe('withEffortPolicies', () => {
 		);
 		const agent = withEffortPolicies(['trivial:low'], { profile: 'default', path: 'agent' });
 		expect(agent?.executor?.effortByComplexity).toEqual({ trivial: 'low' });
-		expect(agent?.planner).not.toHaveProperty('effortByComplexity');
+		expect(agent?.planner).toEqual(rolesOf(workflow).planner);
 	});
 
 	it('records the same policy the same way, whatever its order', () => {

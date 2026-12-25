@@ -8,22 +8,22 @@ import {
 	type RouterCaseResult,
 } from './lib/router.ts';
 
-const usage = `pnpm run evals:router [-- [--held-out] [--complexity]]
+const usage = `pnpm run evals:router [-- [--held-out] [--without-complexity]]
 
 Decides each of router/cases.json with the router's default decider, Jev, without running the
 route: one or two calls a case, billed to TYPESAFE_API_KEY. Held-out cases run only with
---held-out. --complexity has Jev also estimate how hard each request is, in the same calls: run the
-cases with and without it, and compare how many are decided right. Results go to evals/results/<time>-router/.
+--held-out. Jev also estimates how hard each request is, in the same calls, as the router has it do
+by default; --without-complexity leaves that out, to compare how many are decided right. Results go to evals/results/<time>-router/.
 `;
 
 // pnpm passes a `--` before the arguments through as one of them.
 const args = process.argv.slice(2).filter(argument => argument !== '--');
-if (args.some(argument => argument !== '--held-out' && argument !== '--complexity')) {
+if (args.some(argument => argument !== '--held-out' && argument !== '--without-complexity')) {
 	process.stderr.write(usage);
 	process.exit(1);
 }
 const heldOut = args.includes('--held-out');
-const estimateComplexity = args.includes('--complexity');
+const estimateComplexity = !args.includes('--without-complexity');
 if (!process.env.TYPESAFE_API_KEY) {
 	process.stderr.write('TYPESAFE_API_KEY is not set: the router decides with Jev.\n');
 	process.exit(1);

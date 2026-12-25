@@ -289,7 +289,7 @@ when the decider estimates it, for each complexity;
 the requests it routed with their answers; `RoutingSnapshot`, that conversation as plain JSON,
 which a `RoutingAgent`, what `createRouter` returns, gives between runs; and `decide`, the policy it applies, which the evals
 run without running a route. `JevRouteDecider` (internal), in `infrastructure`, asks Jev every
-question in one call, how hard the request is only with `estimateComplexity`, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
+question in one call, how hard the request is included unless `estimateComplexity` is `false`, through `classifyProviderFailure`. `createRouter` in `src/factory/` puts a
 `RecordingAgent` outermost and defaults the decider to Jev. `createDefaultRouter`, beside it, builds the routes
 every conversation starts from, `chat` and `coding`, on the model APIs or on the Agent SDKs, from
 the consumer's execution settings, and hands them with the consumer's to the same `RouterAgent`.
@@ -601,7 +601,8 @@ Five contracts have rules of their own:
   model-specific constraints, so constructor validation remains the final boundary and the
   factory does not otherwise validate the values. An agent's `effortByComplexity` is checked at
   the same moment and against the same list, each effort through the engine or `LLMClient.checkEffort`,
-  so no run meets an effort its provider refuses.
+  so no run meets an effort its provider refuses. Of the roles the factories define, only those of
+  the model APIs' default mix, `llmDefaultRoles`, have one.
 - **A conversation's effort only rises.** `ConversationEffort` holds the highest effort a
   conversation reached, and each engine asks it for the effort of a run from `RunOptions.complexity`.
   `LLMAgent` sends it with every call of the run, its own context summary included, and keeps it once

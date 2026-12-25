@@ -9,6 +9,7 @@ import {
 	createLLMAgent,
 	createLLMOrchestrator,
 } from '../../src/factory/infrastructure/agentLLMFactory.ts';
+import type { TaskComplexity } from '../../src/agent/domain/complexity.ts';
 import { InvalidAgentConfigError } from '../../src/shared/domain/errors.ts';
 import { fakeClaudeSdk } from '../support/fakeClaudeSdk.ts';
 
@@ -161,17 +162,21 @@ describe('createLLMOrchestrator roles', () => {
 interface ClaudeRequest {
 	system?: string | { text: string }[];
 	cache_control?: { type: string; ttl?: string };
+	output_config?: { effort?: string };
 }
 
-/** The cache mark each role's Claude requests carried, by the role its instructions name. */
-function claudeRecording(): Record<string, ClaudeRequest['cache_control']> {
-	const seen: Record<string, ClaudeRequest['cache_control']> = {};
+/** The cache mark and the effort of each role's Claude requests, by the role its instructions name. */
+function claudeRecording(): Record<
+	string,
+	{ cache: ClaudeRequest['cache_control']; effort: string | undefined }
+> {
+	const seen: ReturnType<typeof claudeRecording> = {};
 	const create = vi.fn((params: unknown) => {
 		const request = params as ClaudeRequest;
 		const system =
 			typeof request.system === 'string' ? request.system : (request.system?.[0]?.text ?? '');
 		const role = /^You are the (\w+) agent/.exec(system)?.[1] ?? 'other';
-		seen[role] = request.cache_control;
+		seen[role] = { cache: request.cache_control, effort: request.output_config?.effort };
 		return Promise.resolve({
 			stop_reason: 'end_turn',
 			stop_details: null,
@@ -190,6 +195,49 @@ function claudeRecording(): Record<string, ClaudeRequest['cache_control']> {
 	return seen;
 }
 
+describe("the default mix's efforts", () => {
+	const effortsOf = async (
+		complexity: TaskComplexity | undefined,
+		options: Parameters<typeof createLLMOrchestrator>[0] = {},
+	) => {
+		const openAI = openAIRecording();
+		const claude = claudeRecording();
+		const orchestrator = await createLLMOrchestrator({
+			workspace: repository(),
+			logger,
+			...options,
+		});
+		await orchestrator.run('Change it', { signal: new AbortController().signal, complexity });
+		return ['planner', 'executor', 'reviewer'].map(
+			role => openAI[role]?.effort ?? claude[role]?.effort,
+		);
+	};
+
+	it.each([
+		[undefined, ['high', 'xhigh', 'high']],
+		['trivial', ['medium', 'medium', 'medium']],
+		['simple', ['medium', 'medium', 'medium']],
+		['complex', ['high', 'high', 'high']],
+		['very_complex', ['high', 'xhigh', 'xhigh']],
+	] as const)('follow a task of complexity %s', async (complexity, efforts) => {
+		expect(await effortsOf(complexity)).toEqual(efforts);
+	});
+
+	it('leave a role the consumer names, and a mix of one provider, at their own', async () => {
+		const executor = {
+			provider: 'openai',
+			model: 'gpt-6-luna',
+			reasoningEffort: 'xhigh',
+		} as const;
+		expect(await effortsOf('simple', { roles: { executor } })).toEqual([
+			'medium',
+			'xhigh',
+			'medium',
+		]);
+		expect(await effortsOf('simple', { provider: 'openai' })).toEqual(['high', 'xhigh', 'high']);
+	});
+});
+
 describe('createLLMOrchestrator cacheLifetime', () => {
 	it('keeps the cache of each role it names for that long, and five minutes for the others', async () => {
 		const seen = claudeRecording();
@@ -202,12 +250,12 @@ describe('createLLMOrchestrator cacheLifetime', () => {
 		await orchestrator.run('Change it', { signal: new AbortController().signal });
 
 		expect(seen).toMatchObject({
-			planner: { type: 'ephemeral' },
-			executor: { type: 'ephemeral' },
-			reviewer: { type: 'ephemeral', ttl: '1h' },
+			planner: { cache: { type: 'ephemeral' } },
+			executor: { cache: { type: 'ephemeral' } },
+			reviewer: { cache: { type: 'ephemeral', ttl: '1h' } },
 		});
-		expect(seen.planner).not.toHaveProperty('ttl');
-		expect(seen.executor).not.toHaveProperty('ttl');
+		expect(seen.planner?.cache).not.toHaveProperty('ttl');
+		expect(seen.executor?.cache).not.toHaveProperty('ttl');
 	});
 
 	it.each([

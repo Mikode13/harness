@@ -3902,7 +3902,7 @@ tags: #mikode-harness #cost #prompt-caching #routing
 `complex` or `very_complex`. An agent, or a role, with `effortByComplexity` takes its reasoning
 effort from it. Inside a conversation the effort only rises: it is the highest its runs asked for,
 kept in the conversation's snapshot. Without a policy, nothing changes. A router can estimate the
-complexity in the call that chooses the route, with `estimateComplexity`, which is off by default.
+complexity in the call that chooses the route, with `estimateComplexity`.
 
 **Context:** [#201](https://github.com/Mikode13/harness/issues/201) asked for an effort resolved
 for each run, and never stored, once a measurement said what a change costs.
@@ -3923,8 +3923,9 @@ the effort therefore saves nothing. Raising it is paid for once, when a harder t
 - **Taking the complexity of the request that started the job as the least of a continuation's,**
   as the issue says. It takes that of the request it continues, which already holds the job's: a
   job that starts simple and turns complex stays complex at its next "go on".
-- **Estimating by default.** Not chosen yet: another question in Jev's call could move the routes,
-  which `evals:router -- --complexity` is there to measure.
+- **Estimating by default.** Not chosen until it was measured: another question in Jev's call could
+  move the routes. It is on since
+  [the default mix has a policy](#the-default-mix-has-an-effort-for-each-complexity-and-the-router-estimates-it).
 
 **Consequences:**
 
@@ -3946,4 +3947,49 @@ the effort therefore saves nothing. Raising it is paid for once, when a harder t
   routed run that fails has no `route` in its record, so it keeps the effective complexity, in its
   `effort` events, but not the estimate.
 - The margin of 0.075 that prefers the harder complexity is a constant apart from the routes' own,
-  and neither it nor the policies are calibrated yet.
+  and is not calibrated yet.
+
+## The default mix has an effort for each complexity, and the router estimates it
+
+tags: #mikode-harness #cost #routing #orchestration
+
+**Decision:** the roles of `createLLMOrchestrator` without a provider have an
+`effortByComplexity`:
+
+| Complexity          | Planner  | Executor | Reviewer |
+| ------------------- | -------- | -------- | -------- |
+| `trivial`, `simple` | `medium` | `medium` | `medium` |
+| `complex`           | `high`   | `high`   | `high`   |
+| `very_complex`      | `high`   | `xhigh`  | `xhigh`  |
+
+A run without a complexity keeps the configured efforts, `high`, `xhigh` and `high`. The default
+decider estimates the complexity unless `estimateComplexity` is `false`, since without an estimate
+no routed run would use the policy.
+
+**Context:** [#201](https://github.com/Mikode13/harness/issues/201) left the default for after the
+measurements. [They found](learnings.md#the-measurement-of-an-effort-for-each-complexity-2026-12-24)
+that `medium` cost less on two of three simple tasks and passed as many; that `high` was enough to
+execute the harder ones; that everything at `xhigh` on the hardest cost 69 % more a run, and that no
+run then approved work that fails, as two of six did with the reviewer at `high`; and that the
+estimate moved no route.
+
+**Alternatives considered:**
+
+- **`low` for `trivial`.** Not chosen: no task of the evals is trivial, so nothing measured it.
+- **The planner at `xhigh` for `very_complex`.** Not chosen: its plans covered no more on `plan`.
+- **The reviewer at `high` for `very_complex`,** the first recommendation, on three runs a side.
+  Three more runs with the reviewer at `high` approved failing work once again. The maintainer chose
+  `xhigh`: the hardest work is where a false approval costs the most.
+- **A policy for the other roles too:** those of one provider, those of `createOrchestrator` and
+  `chat`. Not chosen: they run other models, and nothing measured them.
+
+**Consequences:**
+
+- With a router, a simple request to `coding` costs less by default, and a very complex one more.
+- A role a consumer names in `roles` replaces the default one whole, its policy included.
+- The snapshot of an orchestrator on the default mix now holds each role's `effort`, which an
+  earlier release refuses.
+- The reviewer at `xhigh` was measured with the planner at `xhigh` too, never alone, and on few
+  runs. Jev called a request like `event-log` `complex`, so routed runs may seldom reach it.
+- The evals give each run its complexity, so a measurement of the default mix now runs on this
+  policy. A role given with `--role` has none, and `--effort-policy` replaces it.
