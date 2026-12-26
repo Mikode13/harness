@@ -1,4 +1,5 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { resolve } from 'node:path';
 import type {
 	NonNullableUsage,
 	EffortLevel,
@@ -35,6 +36,7 @@ import { complexityOf, ConversationEffort } from '#src/agent/domain/complexity';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { isOneOf } from '#src/shared/domain/isOneOf';
+import { heldTo, readRoot } from './readRoot.ts';
 import { claudeModelIds } from '#src/llm/infrastructure/claudeModelIds';
 import { unrecoverableClaudeStatuses } from '#src/llm/infrastructure/claudeRejectedStatuses';
 
@@ -170,13 +172,42 @@ function mcpTool(tool: PendingTool, result: ToolResultBlock): ProgressEvent | un
 	};
 }
 
-// Tools without narration (Read, Grep, Task, ...) are a presentation choice, not an unknown:
+/** A call that found or read files. A Read that completed says which file it read. */
+function readingTool(
+	name: 'Read' | 'Glob' | 'Grep',
+	id: string,
+	tool: PendingTool,
+	result: ToolResultBlock,
+	cwd: string,
+): ProgressEvent {
+	const path = stringValue(tool.input.file_path);
+	const summary =
+		name === 'Read'
+			? path
+			: [tool.input.pattern, tool.input.path].map(stringValue).filter(Boolean).join(' in ');
+	return {
+		type: 'tool',
+		id,
+		name,
+		...(summary ? { summary } : {}),
+		status: result.is_error ? 'error' : 'completed',
+		...(name === 'Read' && path && !result.is_error ? { file: resolve(cwd, path) } : {}),
+	};
+}
+
+// Tools without narration (Task, Skill, ...) are a presentation choice, not an unknown:
 // the tool set is open-ended, so warning here would only produce noise.
 function describeCompletedTool(
+	id: string,
 	tool: PendingTool,
 	result: ToolResultBlock,
 	output: unknown,
+	cwd: string,
 ): ProgressEvent | undefined {
+	if (tool.name === 'Read' || tool.name === 'Glob' || tool.name === 'Grep') {
+		return readingTool(tool.name, id, tool, result, cwd);
+	}
+
 	if (tool.name === 'Bash') {
 		const exitCode = asRecord(output)?.exitCode ?? asRecord(output)?.exit_code;
 		return {
@@ -223,6 +254,8 @@ export class ClaudeAgent implements Agent {
 	private model: ClaudeModel;
 	private autoApprove: boolean;
 	private readOnly: boolean;
+	/** The real path of the folder it is held to, when it is held to one. */
+	private readonly root: string | undefined;
 	private readonly effort: ConversationEffort<ClaudeReasoningEffort>;
 	// The SDK's own session, which its runs resume; not the consumer's `Session`.
 	private providerSessionId?: string;
@@ -243,7 +276,8 @@ export class ClaudeAgent implements Agent {
 	}: {
 		model: string;
 		autoApprove?: boolean;
-		readOnly?: boolean;
+		/** See `CreateAgentOptions.readOnly`. */
+		readOnly?: boolean | { root: string };
 		reasoningEffort?: string;
 		/** See `CreateAgentOptions.effortByComplexity`. */
 		effortByComplexity?: unknown;
@@ -257,7 +291,8 @@ export class ClaudeAgent implements Agent {
 
 		this.model = model;
 		this.autoApprove = autoApprove;
-		this.readOnly = readOnly;
+		this.readOnly = readOnly !== false;
+		this.root = typeof readOnly === 'object' ? readRoot(readOnly.root) : undefined;
 		this.effort = new ConversationEffort({
 			configured: supportedEffort(reasoningEffort),
 			policy: effortByComplexity,
@@ -310,6 +345,8 @@ export class ClaudeAgent implements Agent {
 								allowDangerouslySkipPermissions: true,
 							}
 						: {}),
+					// Last, so `autoApprove` does not lift the limit.
+					...(this.root === undefined ? {} : heldTo(this.root)),
 				},
 			});
 		} catch (error) {
@@ -379,7 +416,7 @@ export class ClaudeAgent implements Agent {
 							}
 							break;
 						case 'system':
-							this.handleSystemMessage(message);
+							this.handleSystemMessage(message, callback);
 							break;
 						// Known messages with nothing to narrate or report.
 						case 'stream_event':
@@ -424,8 +461,16 @@ export class ClaudeAgent implements Agent {
 		};
 	}
 
-	private handleSystemMessage(message: SDKSystemMessage): void {
+	private handleSystemMessage(message: SDKSystemMessage, callback: Callback): void {
 		switch (message.subtype) {
+			case 'compact_boundary':
+				emitProgress(callback, {
+					type: 'compaction',
+					by: 'provider',
+					reason: 'threshold',
+					contextTokens: message.compact_metadata.pre_tokens,
+				});
+				return;
 			// Failures the SDK handled without failing the turn: only a warning makes them visible.
 			// `session_writes_lost` is a full disk that lost transcript lines, which a retry that
 			// resumes the session would miss.
@@ -439,7 +484,6 @@ export class ClaudeAgent implements Agent {
 				return;
 			// Known messages with nothing to narrate or report.
 			case 'init':
-			case 'compact_boundary':
 			case 'status':
 			case 'control_request_progress':
 			case 'local_command_output':
@@ -549,7 +593,13 @@ export class ClaudeAgent implements Agent {
 		const result = toolResultBlock(block);
 		if (!result) return;
 
-		const description = describeCompletedTool(tool, result, output ?? result.content);
+		const description = describeCompletedTool(
+			id,
+			tool,
+			result,
+			output ?? result.content,
+			this.root ?? process.cwd(),
+		);
 		if (description) emitProgress(callback, description);
 	}
 

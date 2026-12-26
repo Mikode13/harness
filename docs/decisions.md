@@ -3993,3 +3993,42 @@ estimate moved no route.
   runs. Jev called a request like `event-log` `complex`, so routed runs may seldom reach it.
 - The evals give each run its complexity, so a measurement of the default mix now runs on this
   policy. A role given with `--role` has none, and `--effort-policy` replaces it.
+
+## A read-only Claude agent can be held to one folder, without its configuration
+
+tags: #mikode-harness #security #agent-sdk
+
+**Decision:** `createAgent('anthropic', { readOnly: { root } })` holds the agent to that folder. It
+works there with only `Read`, `Glob` and `Grep`, loads no settings file and no MCP server, is never
+granted a permission, and a hook refuses every call whose real path is outside of the folder.
+`openai` refuses the option. The engine narrates its reads, listings and searches, a completed read
+with its `file`, and its compactions.
+
+**Context:** the AI reviewer of the MiKode repositories is to read a pull request's files on demand,
+on the Claude subscription (Mikode13/harness-cli#31, and
+[#220](https://github.com/Mikode13/harness/issues/220)). A pull request can hold anything. Checked on
+2026-12-26 with Claude Code 2.1.346 against a local stand-in for the API: under `readOnly: true`, a
+hook in the folder's `.claude/settings.json` and a server in its `.mcp.json` both ran a command. With
+this option neither ran, nor did a command set in the folder's git configuration, and a read
+outside, through a link or not, was refused, with `autoApprove` too.
+
+**Alternatives considered:**
+
+- **Relying on Claude Code, which by default refuses a read outside of its working directory when
+  nobody can grant it.** It is kept as one layer, but not alone: it is a default of another
+  product, and a machine's managed settings can change it.
+- **Making `readOnly: true` do this.** Not chosen: `chat` uses it on the user's own project, whose
+  `CLAUDE.md` and servers it should have.
+- **The model API's workspace tools,** which already hold an agent to its roots. The maintainer
+  chose the subscription, where a review has no cost per token.
+- **Holding Codex too.** Its read-only sandbox runs commands, which may read any file.
+- **Closing `.git` and the files that may hold secrets, as a workspace does.** Not done: `Grep`
+  searches the folder on its own, so a closed file could still be found. The caller leaves no
+  credentials in the folder, and the option says so.
+
+**Consequences:**
+
+- A Claude agent's reads now appear in the narration of `createOrchestrator` and `chat` too. Their
+  `tool` events have only an end, with no `in_progress`.
+- When Claude Code keeps a large result in a file of its own, outside of the folder, the agent
+  cannot read it back, and has to narrow its search.

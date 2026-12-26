@@ -224,7 +224,8 @@ export type ProgressEvent =
 			 * `in_progress` only once the call is about to run, after any approval. `denied` when
 			 * it never ran because no one allowed it, with no `in_progress` before it. `sent` when
 			 * it sent subagents to work in the background, such as an `explore` call: they go on
-			 * after it, as `subagent` events, until a `subagentEnded` for each.
+			 * after it, as `subagent` events, until a `subagentEnded` for each. The Agent SDK engines
+			 * narrate only the end of a call.
 			 */
 			status: 'in_progress' | 'completed' | 'error' | 'denied' | 'sent';
 			/**
@@ -233,6 +234,11 @@ export type ProgressEvent =
 			 * record is the history's `changes`.
 			 */
 			diff?: string;
+			/**
+			 * On `completed`, for a `Read` of the Claude Agent SDK engine: the absolute path of the
+			 * file it read, whole or in part, for a caller that needs to know what a run covered.
+			 */
+			file?: string;
 	  }
 	| { type: 'todoList'; items: { text: string; completed: boolean }[]; agent?: ProgressAgent }
 	/**
@@ -257,13 +263,14 @@ export type ProgressEvent =
 			agent?: ProgressAgent;
 	  }
 	/**
-	 * The context an agent on the model APIs sends was compacted: summarized from some point back,
+	 * The context an agent on the model APIs, or on the Claude Agent SDK, sends was compacted: summarized from some point back,
 	 * while its conversation keeps every part. `by` is who compacted it, the model's provider or
 	 * the harness. `reason` is `threshold` when the context passed the agent's `compactAt`, and
 	 * `maxContext` when it no longer fit the model, which compacts it even with compaction off.
 	 * `contextTokens` is how many tokens of context were compacted, when known. The provider's
 	 * compaction follows the `step` event of the call that compacted, whose tokens include the
-	 * compaction's. The harness's is narrated once its summary is written, before the next call's
+	 * compaction's. Claude Code, which compacts by itself on the Agent SDK, counts as the provider,
+	 * and its engine has no `step`. The harness's is narrated once its summary is written, before the next call's
 	 * `step`: the summary call has no `step` of its own, and its tokens are only in the run's.
 	 */
 	| {

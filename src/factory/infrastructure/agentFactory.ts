@@ -85,8 +85,14 @@ export interface CreateAgentOptions {
 	 * Lets the agent read files but not change them, whatever `autoApprove` says: Claude Code is
 	 * offered only `Read`, `Glob` and `Grep`, and Codex runs in its read-only sandbox, where a
 	 * command may still run but cannot write. Defaults to `false`.
+	 *
+	 * `{ root }` also holds a Claude agent to that folder, for one someone else wrote, such as a
+	 * pull request's checkout. The agent works there and is refused anything whose real path is
+	 * outside, and no settings, hooks, MCP servers, skills or `CLAUDE.md` apply, the folder's or the
+	 * user's. Everything in it can be read, `.git` included, so leave no credentials there. Refused
+	 * on OpenAI, where a command may read anywhere.
 	 */
-	readOnly?: boolean;
+	readOnly?: boolean | { root: string };
 	/** Defaults to warnings on stderr. */
 	logger?: ILogger;
 }
@@ -131,6 +137,11 @@ export function createAgent(
 			});
 			break;
 		case 'openai':
+			if (typeof readOnly === 'object') {
+				throw new InvalidAgentConfigError(
+					'Codex cannot be held to `readOnly.root`: its read-only sandbox lets a command read anywhere',
+				);
+			}
 			engine = new CodexAgent({
 				model: model ?? defaultModels.openai,
 				reasoningEffort,

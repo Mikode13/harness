@@ -202,7 +202,25 @@ try {
 `autoApprove` says: Claude Code is offered only `Read`, `Glob` and `Grep`, and Codex runs in its
 read-only sandbox, where a command may still run but cannot write. Neither is held to the
 project's folder or kept from its secrets the way a workspace holds a model API agent: what
-each may read is its SDK's own policy.
+each may read is its SDK's own policy, and the folder's own configuration, such as its hooks and
+MCP servers, applies.
+
+For a folder someone else wrote, such as a pull request's checkout, `readOnly: { root }` holds a
+Claude agent to it:
+
+```ts
+const reviewer = createAgent('anthropic', { readOnly: { root: '/work/checkout' } });
+```
+
+The agent works in that folder and is refused anything whose real path, every link resolved, is
+outside of it. No settings, hooks, MCP servers, skills or `CLAUDE.md` apply, the folder's or the
+user's. Everything in the folder can be read, `.git` included, so leave no credentials there. A
+root that is not a folder is refused, and so is one for `openai`, whose sandbox lets a command read
+anywhere.
+
+A Claude agent narrates each `Read`, `Glob` and `Grep` as a `tool` event once it ends, and a
+completed `Read` has the path of its `file`. When Claude Code compacts the context by itself, that
+is a `compaction` event.
 
 `ProgressEvent` is the public seam for live activity; rendering it is the
 consumer's decision, not the harness's. `cli/progressEventFormatter.ts` is one

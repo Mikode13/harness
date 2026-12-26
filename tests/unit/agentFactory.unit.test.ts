@@ -411,6 +411,33 @@ describe('createAgent', () => {
 		});
 	});
 
+	it('holds a read-only Claude agent to a folder, whatever autoApprove says', async () => {
+		vi.mocked(query).mockReturnValue(claudeStream([claudeResult('hi')]));
+		const root = realpathSync(tmpdir());
+
+		await createAgent('anthropic', {
+			readOnly: { root },
+			autoApprove: true,
+			logger: createLogger(),
+		}).run('prompt', { signal });
+
+		expect(vi.mocked(query).mock.calls[0]?.[0].options).toMatchObject({
+			tools: ['Read', 'Glob', 'Grep'],
+			cwd: root,
+			settingSources: [],
+			permissionMode: 'dontAsk',
+		});
+	});
+
+	it('refuses a folder it cannot hold the agent to, before anything runs', () => {
+		expect(() => createAgent('openai', { readOnly: { root: tmpdir() } })).toThrow(
+			InvalidAgentConfigError,
+		);
+		expect(() => createAgent('anthropic', { readOnly: { root: '/no/such/folder' } })).toThrow(
+			InvalidAgentConfigError,
+		);
+	});
+
 	it('offers Claude Code every tool unless read-only', async () => {
 		vi.mocked(query).mockReturnValue(claudeStream([claudeResult('hi')]));
 
