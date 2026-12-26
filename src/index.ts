@@ -57,6 +57,8 @@ export {
 	type Callback,
 	type ProgressAgent,
 	type ProgressEvent,
+	type RouteChoice,
+	type RoutedComplexity,
 	type StepContext,
 	type RunOptions,
 } from './agent/domain/agent.ts';
@@ -91,6 +93,11 @@ export {
 	type RunEntry,
 	type RunRecordCallback,
 } from './agent/domain/runRecord.ts';
+export {
+	taskComplexities,
+	type EffortByComplexity,
+	type TaskComplexity,
+} from './agent/domain/complexity.ts';
 export { Inbox } from './agent/domain/inbox.ts';
 export { RunInProgressError } from './agent/domain/oneRunAtATime.ts';
 export {
@@ -134,6 +141,30 @@ export {
 } from './recovery/domain/recoveryStore.ts';
 export { HistoryExpiredError, UnknownRunError } from './recovery/domain/runTree.ts';
 export { createWorkflow } from './factory/infrastructure/workflowFactory.ts';
+export { workflowAsAgent, type WorkflowAsAgentOptions } from './workflow/domain/workflowAsAgent.ts';
+export { createRouter, type CreateRouterOptions } from './factory/infrastructure/routerFactory.ts';
+export {
+	createDefaultRouter,
+	defaultRouteNames,
+	defaultRouteRoles,
+	routeAccesses,
+	type CreateDefaultRouterOptions,
+	type DefaultRouteRole,
+	type DefaultRouteRoles,
+	type ExecutionSettings,
+	type RouteAccess,
+	type RoutedConversation,
+} from './factory/infrastructure/defaultRouterFactory.ts';
+export type { RoutedConversationSnapshot } from './factory/infrastructure/routedConversationSnapshot.ts';
+export {
+	noRouteAnswer,
+	type Route,
+	type RouteDecider,
+	type RouteJudgement,
+	type RouteQuestion,
+	type RoutedExchange,
+} from './routing/domain/router.ts';
+export type { RoutingAgent, RoutingSnapshot } from './routing/domain/routingSnapshot.ts';
 export {
 	defineWorkflowStages,
 	type CreateWorkflowOptions,

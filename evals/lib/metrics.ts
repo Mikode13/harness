@@ -10,6 +10,8 @@ export interface Usage {
 	tokens: Tokens;
 	/** In USD at list prices; `undefined` when the model is not in the price table. */
 	cost: number | undefined;
+	/** Its largest prompt, in tokens, cache reads and writes included: how far its context grew. */
+	largestPrompt: number;
 }
 
 /** What the record of one run says about its cost and the way its agents worked together. */
@@ -38,6 +40,8 @@ export interface RunMetrics {
 	 * by its name.
 	 */
 	toolCalls: Record<string, number>;
+	/** The same calls, by the agent that made them. */
+	toolCallsByAgent: Record<string, Record<string, number>>;
 	/** Calls of each tool that ended in an error, such as a patch that did not apply. */
 	toolErrors: Record<string, number>;
 	/** Runs of each configured command, by its program, such as `vitest`, and how many failed. */
@@ -57,6 +61,8 @@ export interface RunMetrics {
 	 */
 	stages: Record<string, number>;
 	questions: number;
+	/** The reasoning effort each agent ran at, for a run given a complexity. */
+	efforts: Record<string, string>;
 	outcome: 'completed' | 'failed' | 'cancelled' | 'none';
 	/** The failure's message, for a run that failed. */
 	failure?: string;
@@ -113,19 +119,24 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 	const toolErrors: Record<string, number> = {};
 	const commands: Record<string, { runs: number; failed: number }> = {};
 	const stages: Record<string, number> = {};
+	const efforts: Record<string, string> = {};
 	const readers = new Map<string, Set<string>>();
 	const byModel: Record<string, Tokens> = {};
 	let unreportedSteps = 0;
 	let endUnreported = false;
+	const toolCallsByAgent: Record<string, Record<string, number>> = {};
 	let repeatedReads = 0;
 	let questions = 0;
 	let outcome: RunMetrics['outcome'] = 'none';
 	let failure: string | undefined;
 
+	const usageOf = (agent: string): Usage =>
+		(byAgent[agent] ??= { steps: 0, tokens: zero(), cost: 0, largestPrompt: 0 });
+
 	const visit = (event: ProgressEvent, agent: string): void => {
 		switch (event.type) {
 			case 'step': {
-				const usage = (byAgent[agent] ??= { steps: 0, tokens: zero(), cost: 0 });
+				const usage = usageOf(agent);
 				usage.steps++;
 				if (!event.tokens) {
 					// Billed, but not reported: what it cost is unknown, not nothing.
@@ -134,6 +145,11 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 					return;
 				}
 				usage.tokens = add(usage.tokens, event.tokens);
+				const { inputTokens, readCacheTokens, writtenCacheTokens } = event.tokens;
+				usage.largestPrompt = Math.max(
+					usage.largestPrompt,
+					inputTokens + readCacheTokens + writtenCacheTokens,
+				);
 				const model = models[agent];
 				const key = model === undefined ? `?${agent}` : priceKey(model, event.tokens);
 				byModel[key] = add(byModel[key] ?? zero(), event.tokens);
@@ -146,10 +162,12 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 				// subagents' own calls arrive as theirs.
 				if (event.status === 'sent') {
 					plus(toolCalls, event.name);
+					plus((toolCallsByAgent[agent] ??= {}), event.name);
 					return;
 				}
 				if (event.status !== 'completed' && event.status !== 'error') return;
 				plus(toolCalls, event.name);
+				plus((toolCallsByAgent[agent] ??= {}), event.name);
 				if (event.status === 'error') plus(toolErrors, event.name);
 				if (event.name === 'runCommand' && event.summary !== undefined) {
 					// The summary shows the command as it runs: its program, by the last part of its path.
@@ -171,6 +189,9 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 			}
 			case 'workflowStage':
 				plus(stages, event.stage);
+				return;
+			case 'effort':
+				efforts[agent] = event.effort;
 				return;
 			case 'subagent':
 				visit(event.event, `${agent}/${event.name}`);
@@ -224,12 +245,14 @@ export function metricsOf(entries: readonly RunEntry[], models: AgentModels): Ru
 				),
 		cacheShare: prompt === 0 ? 0 : tokens.readCacheTokens / prompt,
 		toolCalls,
+		toolCallsByAgent,
 		toolErrors,
 		commands,
 		repeatedReads,
 		sharedReads: [...readers.values()].filter(seen => seen.size > 1).length,
 		stages,
 		questions,
+		efforts,
 		outcome,
 		...(failure === undefined ? {} : { failure }),
 	};

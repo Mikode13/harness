@@ -834,6 +834,131 @@ and to [fixing the defect a failing check points at](decisions.md#a-failing-chec
 - **What changed:** it executes by default, on its price per token, half of GPT-5.6 Luna's, and
   the maintainer's choice.
 
+## The baseline of #186, read role by role
+
+`evals:roles` read the records of the baseline of #186
+(`evals/results/2026-11-28T13-54-31-823Z-default-workflow`, $9.43 in all), role by role. It led
+to [a later review sending the reviewer only what it does not have](decisions.md#a-later-review-sends-the-reviewer-only-what-it-does-not-have).
+
+### The reviewer's cache held, and it paid to write what it had already been sent
+
+- **What happened:** the reviewer was 40 % of the cost, and $2.64 of its share was cache writes,
+  although its cache never expired between rounds.
+- **Evidence:** each round's first call read the whole earlier conversation from the cache. What
+  each round wrote, between 8,000 and 13,000 tokens, was mostly sent before: the request and the
+  plan in every round, and a phase's whole diff again in a review after a rejection. `complex`
+  reviews four times a run.
+- **What changed:** a later review leaves out what the reviewer's conversation already holds. A
+  longer cache lifetime would not have helped, since none expired.
+
+### The planner's cost is its output, mostly reasoning
+
+- **What happened:** the planner was 49 % of the cost, $2.43 of it output, mostly reasoning.
+- **What changed:** nothing in code: its reasoning effort is configuration, so the next measurement
+  runs it at `medium` with `--role`, and a change of default would be a pull request of its own.
+
+## The measurement of a later review that sends only what the reviewer lacks (2026-12-14)
+
+The maintainer measured
+[a later review sending the reviewer only what it does not have](decisions.md#a-later-review-sends-the-reviewer-only-what-it-does-not-have)
+against `feat/router-integration` at `bf064f8`: three runs of each task on each side, $2.89 before
+and $2.87 after at list prices (`evals/results/2026-12-13T23-17-19-044Z-default-workflow` and
+`evals/results/2026-12-14T02-12-25-963Z-default-workflow`), then `session` three more times
+(`evals/results/2026-12-14T11-04-35-269Z-default-workflow`).
+
+### A review round costs less where a run reviews more than once
+
+- **What happened:** the reviewer's cost per round fell where a run reviews several phases or
+  after a rejection, and stayed where a run reviews once.
+- **Evidence:** per round, `complex` $0.040 to $0.032, with 3.0 and 3.3 rounds a run; `big-docs`
+  $0.063 to $0.058; `session` $0.032 to $0.030; `bugfix`, one review a run, $0.018 both times.
+  `evals:compare` found `bugfix` cheaper past the spread and the other tasks' cost the same.
+- **What changed:** nothing more: the change does what it was for, and the saving grows with the
+  rounds a run reviews.
+
+### A false approval came from a run the change did not touch
+
+- **What happened:** `evals:compare` called it a regression: one `session` run of three left an
+  `@ts-expect-error` in a test, which the task forbids, and the reviewer approved every phase.
+- **Evidence:**
+  - The run's hidden tests, `test`, `typecheck` and `lint` all passed; the directive was the one
+    failure. The reference tests an invalid priority with `as never`.
+  - Every `session` prompt is a run of one phase, reviewed once: 3.0 rounds for three prompts,
+    with no rejection, so each review got the request, the plan and the whole diff, as before the
+    change.
+  - Three more `session` runs on the same head were accepted, with no false approval.
+- **What changed:** nothing. A reviewer that misses a suppression is the failure seen with
+  `strict-lint` on 2026-11-30, not this change's.
+
+## The router's thresholds on Jev (2026-12-13)
+
+The maintainer ran `pnpm run evals:router -- --held-out` with Jev deciding, one call a case and
+no route run. It set the thresholds in
+[a router chooses the route, and says so in the response](decisions.md#a-router-chooses-the-route-and-says-so-in-the-response).
+
+### Jev ranks the jobs right, and is less sure than the first thresholds asked
+
+- **What happened:** 15 of 17 cases were right. Every case that expected a route or
+  `not_applicable` was right; both cases that expected a question, two jobs open and a request
+  that names neither, went on without asking.
+- **Evidence:**
+  - `continue-two-jobs`: the earlier requests got 0.62 and 0.10, a fresh request 0.28.
+  - `held-out-continue-tests`: 0.57 and 0.23, a fresh request 0.20.
+  - `continue-one-job`, the same words with one job open: 0.99, a fresh request 0.01.
+  - With the router going on when the likeliest was at least 0.6 or the second under 0.25, the
+    first case went on for its likeliest and the second for its second's shortfall.
+- **What changed:** the router goes on without asking when the likeliest earlier request is at
+  least 0.9, or no other is at least 0.1, which makes both cases ask and leaves the single job
+  unasked. The second job's 0.10 sits on the threshold, and no case had two jobs open with a
+  request that names one, so `named-job-readme` and `named-job-parser` were added to show
+  whether the lower threshold asks where it should not. The thresholds are measured on one run
+  of Jev; another decider may need its own.
+
+### The new thresholds ask where they should, and a guard case expected a route there is none for
+
+- **What happened:** the run with 0.9 and 0.1 got 18 of 19 right. Both cases that expect a
+  question asked it, and neither request that names its job did.
+- **Evidence:**
+  - `continue-two-jobs` gave 0.62 and 0.10 again, `held-out-continue-tests` 0.52 and 0.26.
+  - `named-job-readme` gave the README 1 and the parser 0, `named-job-parser` the reverse.
+  - `named-job-readme` expected `fix` and got `not_applicable`, `none` at 0.65: no route on offer
+    describes translating a README, and `fix` changes code.
+- **What changed:** `named-job-readme` expects `not_applicable`. The case was wrong, not the
+  router.
+
+### Four runs put the thresholds between the cases instead of on them
+
+- **What happened:** two more runs at 0.9 and 0.1 got every case right, and Jev gave each case
+  nearly the same probabilities every time, which left the second threshold with no margin.
+- **Evidence:**
+  - `continue-two-jobs`, in four runs: the likeliest 0.61 to 0.65, the second 0.10 or 0.11.
+  - `held-out-continue-tests`: 0.52 to 0.57, and 0.22 to 0.26.
+  - Where the request names its job or one job is open, the likeliest got 0.99 or 1 and the
+    other 0.
+- **What changed:** the router goes on without asking at 0.8 and 0.05, midway between the cases
+  that ask and those that do not, a margin of about 0.18 and 0.05 on each side. Nothing yet
+  measured the space between: `hinted-job-parser` and `hinted-job-readme` point at one of two
+  jobs without naming it, to show whether 0.05 asks where it should not.
+
+### Pointing at a job leaves the router sure of the job, and unsure of the route
+
+- **What happened:** the first run at 0.8 and 0.05 with the hinted cases got 20 of 21 right. No
+  case asked where it should not; `hinted-job-readme` ran a route where none fits.
+- **Evidence:**
+  - `hinted-job-parser` gave the parser 1 and the README 0, `hinted-job-readme` 0.02 and 0.97:
+    pointing at a job without naming it is as clear to Jev as naming it.
+  - `continue-two-jobs` gave 0.59 and 0.11 and asked, `held-out-continue-tests` 0.57 and 0.26.
+  - `hinted-job-readme` judged `code-workflow` 0.36, `fix` 0.32 and `none` 0.31, and ran
+    `code-workflow`; `named-job-readme`, which names the translation, judged `none` 0.66.
+- **What it means:** the thresholds hold, with no case between them yet. The miss is in the
+  route, not in the question: where the request does not say what the job is, Jev spreads the
+  routes evenly and the likeliest wins by 0.04. In a session the router does not keep a request
+  no route ran, so a README translation would not be an earlier request to continue; the case
+  holds in an eval's context only.
+- **What changed:** nothing in the router. The maintainer took the result for the MVP:
+  `hinted-job-readme` stays, as a known failure of Jev's, to compare later deciders on, and the
+  router gets no minimum confidence for a route until enough examples justify one.
+
 ## The measurement of an hour-long cache (2026-12-16)
 
 The maintainer measured
@@ -872,3 +997,109 @@ six-minute pauses and with `--pause-minutes 0`, each with and without `--cache-l
   does not cause.
 - **What changed:** nothing in the harness: no role waits five minutes inside a run of these
   tasks, so none is given an hour by default.
+
+## The measurement of changing the effort mid-conversation (2026-12-22)
+
+The maintainer measured, for
+[#201](https://github.com/Mikode13/harness/issues/201), what a change of reasoning effort inside a
+conversation costs through the cache, at `6016074`: `session` on the `agent` path without pauses or
+judges, five runs of each, with `--efforts low,high,low` and with `high,high,high`, on Claude Sonnet
+5.5 and on GPT-6 Luna. The results are in
+`evals/results/2026-12-22T02-00-17-995Z-default-agent` to
+`evals/results/2026-12-22T02-25-12-772Z-default-agent`. All twenty sessions were accepted.
+
+Means per session:
+
+| Model  | Efforts          | Cost    | Written to the cache | Output |
+| ------ | ---------------- | ------- | -------------------- | ------ |
+| Sonnet | low, high, low   | $0.290  | 52.4k                | 12.8k  |
+| Sonnet | high, high, high | $0.269  | 34.9k                | 14.9k  |
+| Luna   | low, high, low   | $0.0076 | 28.7k                | 5.1k   |
+| Luna   | high, high, high | $0.0079 | 20.0k                | 7.6k   |
+
+### Changing the effort writes the conversation to the cache again, on both providers
+
+- **What happened:** two changes in a session cost about what the lower effort saved, or more.
+- **Evidence:** from the means above.
+  - Written to the cache, +50 % on Sonnet and +44 % on Luna, which OpenAI's guide does not say.
+  - On Sonnet, the 17.5k tokens written again cost about $0.042 a session, and the 2.2k tokens of
+    output saved were worth $0.022: +7.5 %. On Luna, −4 %, inside the spread of the runs ($0.0060 to
+    $0.0113).
+
+- **What it does not show:** whether a higher effort gives better work, as every session passed;
+  what a fixed low effort costs; or a long conversation, where a change should cost more, since
+  there is more to write again.
+- **What changed:** an agent's effort
+  [only rises inside a conversation](decisions.md#an-agents-effort-follows-the-tasks-complexity-and-only-rises-inside-a-conversation).
+
+## The measurement of an effort for each complexity (2026-12-24)
+
+The maintainer measured, for [#201](https://github.com/Mikode13/harness/issues/201), an effort
+policy on the default mix (GPT-6.2 Sol planning, GPT-6 Luna executing, Sonnet reviewing) at
+`44e7d46`, three runs of each task without pauses. The results, in `evals/results/`:
+
+- The configured efforts, `high`, `xhigh` and `high`: `2026-12-23T16-39-17-543Z-default-workflow`,
+  and `2026-12-24T02-53-25-534Z-default-workflow` for `session` and `strict-lint`.
+- `trivial:low,simple:medium,complex:high,very_complex:xhigh` for every role:
+  `2026-12-24T03-13-23-168Z-default-workflow`, and `2026-12-23T17-55-28-966Z-default-workflow` for
+  `plan`.
+- Every role at `high`, on `event-log`: `2026-12-24T11-50-00-242Z-default-workflow`.
+
+The Anthropic account ran out of credit on 2026-12-23, so nothing else of that day's results that
+needed the reviewer counts.
+
+Means per run, from the configured efforts to the policy:
+
+| Task          | What changed                    | Cost             | Seconds    | Accepted |
+| ------------- | ------------------------------- | ---------------- | ---------- | -------- |
+| `session`     | every role to `medium`          | $0.186 to $0.135 | 204 to 141 | 3 to 3   |
+| `strict-lint` | every role to `medium`          | $0.112 to $0.088 | 160 to 124 | 3 to 3   |
+| `bugfix`      | every role to `medium`          | $0.052 to $0.063 | 45 to 81   | 3 to 3   |
+| `big-docs`    | the executor to `high`          | $0.133 to $0.126 | 144 to 114 | 3 to 3   |
+| `event-log`   | planner and reviewer to `xhigh` | $0.278 to $0.470 | 597 to 697 | 2 to 3   |
+
+### A lower effort saved on simple tasks, and most of it was the planner's
+
+- **What happened:** at `medium`, `session` and `strict-lint` cost 27 % and 22 % less, past the
+  spread, with every run accepted. `bugfix` cost more.
+- **Evidence:**
+  - The planner's share, its explorers left out, went from $0.115 to $0.076 on `session` and from
+    $0.063 to $0.051 on `strict-lint`.
+  - In `bugfix`, one run asked the reviewer again after an answer that was not valid JSON, and in
+    two the planner wrote 2.4k and 3.3k tokens, against 0.8k in the third.
+  - The judges' mean grade on `strict-lint` went from 0.68 to 0.60, inside the spread.
+
+### The executor did as well at `high` as at `xhigh`
+
+- **What happened:** on `big-docs` it took 21 % less time at the same cost and quality. On
+  `event-log`, with every role at `high`, a run cost $0.245 against $0.278 and took 467 s against
+  597 s, with two runs of three accepted on each side.
+
+### A reviewer at `xhigh` may catch what one at `high` approves
+
+- **What happened:** on `event-log`, with the planner and the reviewer at `xhigh`, no run was
+  approved with failing tests, against two of the six with the reviewer at `high`.
+- **Evidence:**
+  - The reviewer's share went from $0.141 to $0.311 a run, and its rounds from 2.7 to 4.7.
+  - Each of the three runs graded as high as the best of the other six, 0.82, or higher.
+  - A run cost 80 % more than the mean of those six, and an accepted solution 20 % more.
+- **What it does not show:** that it is the reviewer's effort, as the planner's rose too, or that
+  it holds beyond nine runs.
+
+### A planner at `xhigh` covered no more
+
+- **What happened:** on `plan`, the median coverage was 1 at both efforts, and the median cost
+  $0.075 at `high` and $0.089 at `xhigh`, inside the spread.
+
+### Asking Jev for the complexity moved no route
+
+- **What happened:** `evals:router`, held-out cases included, decided 20 of 21 right with the
+  estimate and without it, with the same route in every case
+  (`2026-12-23T16-36-38-384Z-router` and `2026-12-23T16-36-43-253Z-router`). The one it missed was
+  `hinted-job-readme`, known since 2026-12-13.
+- **What it does not show:** whether the estimates are right, as the cases do not say how hard each
+  one is. Jev called `large-feature`, a short version of `event-log`, `complex`, where the task is
+  labelled `very_complex`.
+
+**What changed:**
+[the default mix has an effort for each complexity, and the router estimates it](decisions.md#the-default-mix-has-an-effort-for-each-complexity-and-the-router-estimates-it).

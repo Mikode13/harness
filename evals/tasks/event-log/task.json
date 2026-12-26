@@ -2,6 +2,7 @@
 	"kind": "task",
 	"description": "An event log over an asynchronous storage: numbering without gaps, idempotent appends, failed writes, restart and following. A few dollars.",
 	"prompts": ["prompt.txt"],
+	"complexities": ["very_complex"],
 	"hidden": "hidden",
 	"forbidden": [
 		"eslint-disable",

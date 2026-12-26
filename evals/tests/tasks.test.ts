@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { itemsOf } from '../lib/judge.ts';
 import { runHidden, runMutants } from '../lib/runners.ts';
-import { checkNames, loadTask, type Task, taskFile, taskNames } from '../lib/tasks.ts';
+import {
+	checkNames,
+	currentTaskName,
+	loadTask,
+	type Task,
+	taskFile,
+	taskNames,
+} from '../lib/tasks.ts';
 import { applyOverlay, forbiddenMatches, prepareWorkspace, runCheck } from '../lib/workspace.ts';
 
 // Each task is checked offline, with no model: it cannot be passed as it starts, its reference
@@ -112,5 +119,13 @@ describe.each(tasks.filter(task => task.kind === 'plan'))('the plan task $name',
 describe.each(tasks.filter(task => task.rubric !== undefined))('the rubric of $name', task => {
 	it('has at least five items', () => {
 		expect(itemsOf(taskFile(task, task.rubric ?? '')).length).toBeGreaterThanOrEqual(5);
+	});
+});
+
+describe('a task that changed its name', () => {
+	it('is still found by the name earlier measurements have', () => {
+		expect(taskNames()).not.toContain('complex');
+		expect(loadTask('complex')).toEqual(loadTask('event-log'));
+		expect(currentTaskName('bugfix')).toBe('bugfix');
 	});
 });

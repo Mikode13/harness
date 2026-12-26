@@ -42,6 +42,8 @@
 		"evals": "node --conditions=mikode-harness-source evals/run.ts",
 		"evals:compare": "node --conditions=mikode-harness-source evals/compare.ts",
 		"evals:rescore": "node --conditions=mikode-harness-source evals/rescore.ts",
+		"evals:roles": "node --conditions=mikode-harness-source evals/roles.ts",
+		"evals:router": "node --conditions=mikode-harness-source evals/router.ts",
 		"test:evals": "vitest run --project evals --project evals-tasks",
 		"test": "vitest run --project unit --project cli --project evals",
 		"test:unit": "vitest run --project unit --project cli",
@@ -65,7 +67,7 @@
 		"zod": "^4.6.7"
 	},
 	"dependencies": {
-		"@anthropic-ai/claude-agent-sdk": "^0.3.220",
+		"@anthropic-ai/claude-agent-sdk": "^0.3.346",
 		"@anthropic-ai/sdk": "^0.115.0",
 		"@openai/codex-sdk": "^0.154.0",
 		"@typesafe-ai/sdk": "0.7.0",

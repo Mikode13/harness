@@ -11,8 +11,10 @@ import type { UserQuestion } from './question.ts';
  * field a reader needs, including in a type an entry carries, such as `AgentResponse`,
  * `ApprovalRequest` or `UserQuestion`. A field no reader needs to be correct may be added in a
  * minor release without changing it.
+ *
+ * Version 2 added `AgentResponse.route`, the decision of the router of `createRouter`.
  */
-export const runRecordVersion = 1;
+export const runRecordVersion = 2;
 
 /**
  * One agent another agent's tool started, on the way from the run's own agent to the agent that
@@ -64,32 +66,32 @@ export interface RecordedFailure {
  */
 export type RunEntry =
 	/** An event the run narrated, as `onProgress` received it. */
-	| { version: 1; type: 'progress'; event: ProgressEvent }
+	| { version: 2; type: 'progress'; event: ProgressEvent }
 	/**
 	 * Questions the run is about to ask `ask`, as the asker receives them. `id` numbers the run's
 	 * questions and approval requests together, from 1, and the answer carries it.
 	 */
-	| { version: 1; type: 'question'; id: number; questions: UserQuestion[]; origin: RecordedOrigin }
+	| { version: 2; type: 'question'; id: number; questions: UserQuestion[]; origin: RecordedOrigin }
 	/** The asker's answer to the question `id`, one per question, before the run acts on it. */
-	| { version: 1; type: 'answer'; id: number; answers: string[] }
+	| { version: 2; type: 'answer'; id: number; answers: string[] }
 	/** A call the run is about to ask `approve` about, as the approver receives it. */
 	| {
-			version: 1;
+			version: 2;
 			type: 'approvalRequest';
 			id: number;
 			request: ApprovalRequest;
 			origin: RecordedOrigin;
 	  }
 	/** The approver's decision on the request `id`, before the run acts on it. */
-	| { version: 1; type: 'approvalDecision'; id: number; decision: ApprovalDecision }
+	| { version: 2; type: 'approvalDecision'; id: number; decision: ApprovalDecision }
 	/**
 	 * How the run ended, always its last entry: `completed` with the response `run()` resolves
 	 * with, `failed` with the error it rejects with, or `cancelled`, by an abort or by the
 	 * `AbortSignal.timeout` of its signal, when it rejects with the signal's reason.
 	 */
-	| { version: 1; type: 'end'; outcome: 'completed'; response: AgentResponse }
-	| { version: 1; type: 'end'; outcome: 'failed'; failure: RecordedFailure }
-	| { version: 1; type: 'end'; outcome: 'cancelled'; by: 'abort' | 'timeout' };
+	| { version: 2; type: 'end'; outcome: 'completed'; response: AgentResponse }
+	| { version: 2; type: 'end'; outcome: 'failed'; failure: RecordedFailure }
+	| { version: 2; type: 'end'; outcome: 'cancelled'; by: 'abort' | 'timeout' };
 
 /**
  * Takes each entry of a run's record, one at a time and in order: the next comes only once the

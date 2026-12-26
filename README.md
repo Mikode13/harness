@@ -78,6 +78,14 @@ persistent conversation service.
   answer is validated before its transition picks the next stage, stops the run on purpose,
   or completes it. Only the data a transition hands
   over crosses to the next stage, and the types check it against what that stage takes.
+- **A router** (`createRouter`): an agent that chooses, for each request, which of the agents
+  and workflows you give it runs it, or that none can, and says what it chose and how
+  confident it was in `AgentResponse.route`. It asks which earlier request a request continues
+  when two are both likely, and passes that request and its answer to the route as context. It
+  decides with Jev, TypeSafe AI's model of typed answers, by
+  default.
+  `createDefaultRouter` builds one with the routes every conversation starts from: `chat`,
+  which talks and reads the project but changes nothing, and `coding`, the orchestrator.
 - **Progress events**: engines report activity through a typed `ProgressEvent`
   callback, separate from the final response, so a caller decides how to render activity
   and the agent's answer. Available events depend on the path; the model API path does
@@ -120,10 +128,8 @@ and Linux; Windows support is not available.
 
 Open work is tracked in GitHub issues:
 
-- [#17](https://github.com/Mikode13/harness/issues/17): dynamic routing —
-  deciding which flow or agent a request needs, instead of always running the
-  fixed plan → execute → review workflow. It reuses the structured-decision
-  technique already proven on the reviewer.
+- [#17](https://github.com/Mikode13/harness/issues/17): a decider on a model API to compare
+  Jev with.
 
 Deliberately out of scope for now: MCP, long-term memory, graph execution, and
 file-based agent registries — each waits for a real need.
@@ -192,6 +198,12 @@ try {
 }
 ```
 
+`readOnly: true` lets an agent of `createAgent` read files but not change them, whatever
+`autoApprove` says: Claude Code is offered only `Read`, `Glob` and `Grep`, and Codex runs in its
+read-only sandbox, where a command may still run but cannot write. Neither is held to the
+project's folder or kept from its secrets the way a workspace holds a model API agent: what
+each may read is its SDK's own policy.
+
 `ProgressEvent` is the public seam for live activity; rendering it is the
 consumer's decision, not the harness's. `cli/progressEventFormatter.ts` is one
 terminal-shaped implementation to copy from. New event types can arrive in minor
@@ -199,11 +211,13 @@ releases, so render the ones you know and ignore the rest. Swapping the agent fo
 `createAgent('openai')`, or for `createOrchestrator()` and its planner → executor →
 reviewer workflow, changes nothing else in the snippet above.
 `createOrchestrator({ provider: 'anthropic' })` runs every role on one provider, for
-example when the other one is out of quota. On Anthropic, Claude Opus 5.5 plans and reviews
+example when the other one is out of quota, and `roles` sets the provider, model and effort of
+each role it names, as on `createLLMOrchestrator`. On Anthropic, Claude Opus 5.5 plans and reviews
 and Claude Haiku 5.5 executes at `xhigh`, as `gpt-5.6-sol` and `gpt-5.6-luna` do on OpenAI.
 `createLLMOrchestrator` without a provider has a mix of its own, which the Agent SDKs cannot run:
 `gpt-6.2-sol` plans at `high`, `gpt-6-luna` executes at `xhigh` and Claude Sonnet 5.5 reviews at
-`high`.
+`high`. A run that says how hard its task is
+[changes those efforts](#reasoning-effort-by-task-complexity).
 
 The optional `agent` field on an event identifies the orchestrator role that produced
 it (`planner`, `executor`, or `reviewer`). The optional `summary` on a `tool` event
@@ -333,8 +347,230 @@ console.log(result.status, result.result, result.stages, result.tokens);
   events between them belong to that stage.
 - **Cancelling and timing out:** the signal cancels the whole run. `AbortSignal.timeout`
   times it out, and `isAbortError` recognizes both.
-- **Routing stays outside:** a workflow runs the flow you picked for a request. Choosing
-  that flow is [#17](https://github.com/Mikode13/harness/issues/17).
+- **A workflow runs the flow you picked:** to choose the flow for each request, give it to
+  `createRouter` as a route ([routing a request](#routing-a-request-to-an-agent-or-a-workflow)).
+
+### Routing a request to an agent or a workflow
+
+`createRouter` takes the agents and workflows a request may go to, each with a name and a
+description, and returns an `Agent`. Each run decides first, then runs the chosen route with the
+run's options, and `AgentResponse.route` says what it decided:
+
+```ts
+import {
+	createFileTools,
+	createLLMAgent,
+	createLLMOrchestrator,
+	createRouter,
+	type WorkspaceOptions,
+} from '@mikode13/harness';
+
+const reading: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'read' }] };
+const workspace: WorkspaceOptions = { roots: [{ path: process.cwd(), access: 'write' }] };
+const router = createRouter({
+	routes: [
+		{
+			name: 'explain',
+			description: 'Investigates the repository and explains code. Reads only.',
+			agent: createLLMAgent('anthropic', {
+				systemPrompt: 'You explain code in this repository. You change nothing.',
+				tools: await createFileTools('anthropic', reading),
+				workspace: reading,
+			}),
+		},
+		{
+			name: 'change',
+			description: 'Plans a change, carries it out and reviews it.',
+			agent: await createLLMOrchestrator({ workspace }),
+		},
+	],
+});
+
+const { response, route } = await router.run('Why does the parser test fail?', { signal, ask });
+// route: { decision: 'route', route: 'explain', confidence: 0.91, asked: false }
+```
+
+- Pass only the routes this environment and its user can run: the router never checks
+  credentials.
+- A workflow of `createWorkflow` is a route through `workflowAsAgent`, which runs it on the
+  request and answers with its result. One that takes and gives text needs nothing more; for
+  others, `input` builds the workflow's input from the request and `answer` renders its result,
+  told whether a stage `stopped` the run or it `completed`. The workflow's tokens, duration, run
+  and session pass through, and the run's options reach it as they are:
+
+  ```ts
+  const interviews = workflowAsAgent(analyse, {
+  	input: request => ({ transcript: request }),
+  	answer: (topics, status) =>
+  		status === 'stopped' ? topics.reason : `Practise: ${topics.list.join(', ')}`,
+  });
+  // routes: [..., { name: 'interview-analysis', description: '…', agent: interviews }]
+  ```
+
+- `route` is `{ decision: 'not_applicable', reason: 'no_route' }` when `none` is the likeliest,
+  alone or tied. No agent runs, and the run completes with `noRouteAnswer` as its `response`,
+  which tells the user none of the agents or workflows here can do it, and the probability of
+  `none` as its `confidence`. The router goes on with the next request.
+- Only routes that score strictly above `none` can run. Among those within 0.075 of the best
+  score, the first in `routes` wins. List read-only routes first to prefer them in close calls.
+- The router keeps the requests it routed and what each answered. When a request continues one
+  of two or more of them and it cannot tell which, it asks through `RunOptions.ask`, with those
+  requests as the options. It returns `not_applicable` with `reason: 'which_job'` if it cannot
+  ask, if your reply leaves several jobs likely, or if the decider omits `continues` after
+  a free-text reply. A decider can use `fresh` to identify a new job explicitly.
+  A request that clearly continues one of them reaches its route with that request added.
+- Its runs belong to one session, its own or the one `RunOptions.session` names, whichever
+  route runs them: it passes that session to the route and returns it in every response, a
+  run no route fits included.
+- `confidence` is the decider's probability for what it decided, to debug a decision. The
+  router asks which job a request continues when the likeliest earlier request is under 0.8
+  and another is at least 0.05, thresholds calibrated on Jev's judgements of its eval cases.
+- By default it decides with Jev, TypeSafe AI's hosted model, which reads `TYPESAFE_API_KEY` on
+  the first run. Each decision sends TypeSafe the request, cut to 8,000 characters, and the
+  latest eight requests the router routed with what each run answered, each cut to 2,000: what
+  a route answered can quote the repository or a command's output. Pass a `decider` of your own
+  to keep them in. Jev's usage is not in `tokens`.
+- A custom decider must score every route and `none`, with no other names. Each distribution
+  (routes, and optionally earlier requests plus `fresh`) must contain values from 0 to 1 that
+  sum to 1 within 0.005 per value, the most that rounding each to two decimals moves the total.
+  Invalid scores end the run with an `UnrecoverableError`.
+- Jev also estimates how hard each request is, in the same call.
+  The router takes the likeliest complexity, or the hardest of those within 0.075 of it, and at
+  least that of the request it continues, so "yes, go on" after a migration is as hard as the
+  migration. The route runs with it as its `complexity`, unless the run's options give one, which
+  wins. `route.complexity` in the response has the `estimate` and the `effective` one. The router
+  chooses the route without it, and `estimateComplexity: false` turns it off. A custom decider
+  returns `complexity`, a probability for each of the four, or leaves it out.
+
+#### The routes every conversation starts from
+
+`createDefaultRouter` builds a router with two routes, then the consumer's own, so each client
+sends every turn of a conversation, the first included, to the agent it returns:
+
+- `chat` talks with the user: it answers, explains, discusses and gives opinions. It can read
+  the project's files but changes nothing.
+- `coding` changes the project: the planner → executor → reviewer orchestrator.
+
+```ts
+import { createDefaultRouter } from '@mikode13/harness';
+
+const router = await createDefaultRouter({
+	workspace: { roots: [{ path: process.cwd(), access: 'write' }] },
+	routes: [{ name: 'interview-analysis', description: '…', agent: interviews }],
+});
+```
+
+- `access` is `'model-api'` by default: chat is a `createLLMAgent` with the file tools of the
+  workspace, every root turned to `read`, and coding a `createLLMOrchestrator` on it.
+  `'agent-sdk'` builds them on the Agent SDKs and the current working directory instead: chat
+  is a read-only `createAgent` and coding a `createOrchestrator`. It takes no `workspace`.
+- `provider` runs every default route on one provider. By default chat runs on Anthropic, and
+  coding on the orchestrator's default mix.
+- `providers` lists the providers the default routes may run on, both by default. A `provider`
+  or a role on one it does not list is refused, and with one listed every default route runs
+  on it, as `provider` would.
+- `coding: false` leaves coding out: chat and the consumer's routes still run, and a request
+  for a change runs no route.
+- `roles` sets the provider, model and reasoning effort of `chat`, `planner`, `executor` and
+  `reviewer`, each it names, with the models of `createLLMAgent` on the model API and of
+  `createAgent` on the Agent SDK. With `provider`, a role on the other provider is refused, so
+  `provider` keeps every default route on one provider. A role's `effortByComplexity` picks its
+  effort from the complexity the router estimates. The roles of the model API's default mix have
+  one; a role named here has only the one you give it.
+- `autoApprove` reaches only coding. On the model API it approves the edits the workspace
+  already allows and runs no command; on the Agent SDKs it is their permission bypass, Codex's
+  `danger-full-access` and Claude's `bypassPermissions`.
+- `accesses` lists the accesses `configure` may move the routes to, and holds the router's own.
+  It is the consumer's decision, not a setting: by default the router stays on the access it is
+  created on, so a user's saved settings cannot move an `autoApprove` router onto the Agent
+  SDKs' bypass. A router given a `workspace` cannot list `'agent-sdk'`.
+- The consumer's routes come after the default ones and may not take their names, even coding's
+  with `coding: false`. A close call between routes goes to the one listed first, so the default
+  routes win it.
+- `decider` is where each request goes to be routed, set apart from the routes' settings: Jev,
+  by default, is sent every request whatever `provider`, `providers` and `roles` say.
+
+`access`, `provider`, `providers` and `roles` are the execution settings: what a user permits the routes to
+run on, as plain JSON a client can keep. `configure` replaces them between two runs, whole, a
+field left out taking its default, `access` included, so the settings of a router that is not on
+`'model-api'` name their access; the conversation goes on:
+
+```ts
+await router.configure({ provider: 'openai' });
+```
+
+- The router keeps the requests it routed. A default route whose settings change is built anew;
+  on the model API, from the model API, it goes on from the conversation of the one it replaces,
+  in that one's session, whatever its provider. On the Agent SDKs, or from one access to the
+  other, it starts afresh, and a request that continues an earlier one still brings its answer.
+  A route whose access, providers, models and efforts do not change is kept as it is, even when
+  `provider` changes and every role it runs names its own.
+- Settings it refuses, or a route it cannot build, leave the earlier settings in place. It
+  refuses a key other than these four, so a misspelled one does not leave its setting at the
+  default, and an `access` that `accesses` does not list. `configure` while a run works, or a run while it builds, fails with
+  `RunInProgressError`.
+- A route that fails, for example on a provider that is unavailable, ends the run with its
+  failure, and the router runs no other route and moves to no other provider or access in its
+  place. Its request stays in the conversation, answered with what stopped it, so a request
+  that resumes it, on these settings or others, continues its job. What the run had done stays
+  as it stays without a router: the files it changed, and the commits of
+  `UnrecoverableCommittedRunError`. A cancelled run is not kept.
+
+#### Going on in a new process
+
+A router keeps its conversation in memory. Between runs, `snapshot()` gives it as plain JSON, and
+the `restore` of the factory that built it, `createRouter` or `createDefaultRouter`, goes on from
+it, so a consumer can build a router for each request and get the decisions one long-lived router
+would have made. Without `restore`, a router starts an empty conversation, whatever session its
+runs name: a session's id never looks anything up. The harness stores nothing; where, and for
+how long, is yours. Here, in memory:
+
+```ts
+import {
+	createDefaultRouter,
+	type RoutedConversationSnapshot,
+	type RunOptions,
+} from '@mikode13/harness';
+
+const conversations = new Map<string, string>();
+
+async function answer(conversation: string, request: string, options: RunOptions) {
+	const saved = conversations.get(conversation);
+	const router = await createDefaultRouter({
+		workspace,
+		...(saved ? { restore: JSON.parse(saved) as RoutedConversationSnapshot } : {}),
+	});
+	try {
+		return await router.run(request, options);
+	} finally {
+		conversations.set(conversation, JSON.stringify(router.snapshot()));
+	}
+}
+```
+
+- `createRouter`'s is a `RoutingSnapshot`: the router's session and the latest eight requests it routed, oldest first: each
+  with what its run answered, the route that ran it, and, for one that continued an earlier
+  request, the request its job started with, even when that one has left the eight.
+- Take it once `run()` settles, also when it rejects: a request whose run failed is in it,
+  answered with what stopped it, and a cancelled one is not, so what completed before stays. While
+  a run works, `snapshot()` throws `RunInProgressError`.
+- The routes, the decider and the settings are those of the router that restores it. An earlier
+  request may name a route that router does not have: it is history for the decider, and only the
+  new router's routes can run. Restoring runs nothing again: no agent, no tool, no decision.
+- `createDefaultRouter`'s is a `RoutedConversationSnapshot`: that routing context, in `routing`,
+  and, in `routes`, the conversations of `chat` and `coding` on the model API, a [conversation
+  snapshot](#saving-and-restoring-a-conversation) and a [session
+  snapshot](#saving-and-restoring-a-composed-session) with all that those hold. The new router's
+  settings apply to them: they go on on whatever provider it gives them.
+- A conversation the new router has no use for is left behind, and its own snapshot does not hold
+  it: coding's with `coding: false`, and both on the Agent SDKs, whose routes start afresh. There, a
+  request that continues an earlier one still brings that one, with its answer.
+- What the agents of your own routes keep is in neither: restore a `createLLMAgent` or a
+  `createLLMOrchestrator` you pass as a route with its own snapshot.
+- **It can hold secrets**: an answer can quote the repository or a command's output, and the
+  conversations of the default routes hold the files they read. Store it as you would those.
+- One that is not whole throws `InvalidSnapshotError`, and one of a version this release does not
+  restore `UnsupportedSnapshotVersionError`, before any route is built or request judged.
 
 ### Validating factory options
 
@@ -399,6 +635,53 @@ reasoning effort the chosen provider does not support throws
 `InvalidAgentConfigError` when the agent is built. Building a Codex agent throws
 `UnrecoverableError` if the Codex CLI binary cannot be found, which happens when
 optional dependencies were skipped at install time.
+
+### Reasoning effort by task complexity
+
+`effortByComplexity` gives an agent an effort for tasks of each complexity: `trivial`, `simple`,
+`complex` and `very_complex`. `RunOptions.complexity` says how hard a run's task is:
+
+```ts
+const agent = createLLMAgent('anthropic', {
+	model: 'sonnet',
+	reasoningEffort: 'high',
+	effortByComplexity: { trivial: 'low', simple: 'medium', very_complex: 'xhigh' },
+	systemPrompt: 'You help with this project.',
+});
+
+await agent.run('Fix the typo in the title.', { signal, complexity: 'trivial' });
+```
+
+- `createAgent` and `createLLMAgent` take it, and so does each role in `roles`. Without it, every
+  run has the configured effort.
+- A complexity left out, as `complex` above, keeps `reasoningEffort`. So does a run with no
+  `complexity`.
+- **Inside a conversation the effort only rises.** Another effort makes the provider write the
+  conversation to its cache again, which costs more than a lower effort saves. A trivial request
+  after a very complex one keeps the higher effort. A snapshot holds the effort reached, and an
+  agent restored on the same provider goes on from it. A conversation that ran there without
+  `effortByComplexity` goes on from the `reasoningEffort` of the agent that restores it.
+- An effort the provider does not support, or a policy that lowers the effort as the complexity
+  rises, throws `InvalidAgentConfigError` when the agent is built.
+- `complexity` reaches every role of an orchestrator and every stage of a workflow, but not the
+  agents another agent's tool starts.
+- A run given a `complexity` narrates an `effort` event as each agent starts, with the effort it
+  uses, policy or not, so you can see what a policy would act on before you set one.
+
+The roles `createLLMOrchestrator` runs without a `provider` have a policy already:
+
+| Complexity          | Planner  | Executor | Reviewer |
+| ------------------- | -------- | -------- | -------- |
+| `trivial`, `simple` | `medium` | `medium` | `medium` |
+| `complex`           | `high`   | `high`   | `high`   |
+| `very_complex`      | `high`   | `xhigh`  | `xhigh`  |
+| none given          | `high`   | `xhigh`  | `high`   |
+
+A role you name in `roles` has only the `effortByComplexity` you give it. The roles of one
+`provider`, those of `createOrchestrator` and a router's `chat` have none by default.
+
+A router with the default decider estimates the complexity for you: see
+[Routing a request](#routing-a-request-to-an-agent-or-a-workflow).
 
 ### Authentication
 
@@ -865,10 +1148,10 @@ createLLMOrchestrator({
 Anthropic keeps what a call writes to its cache for five minutes after the last call that read
 it. `cacheLifetime: '1h'` on `createLLMAgent` keeps it for an hour, for an agent whose next call
 may come later, such as one that waits for its user; on `createLLMOrchestrator` it names the
-roles, as `{ reviewer: '1h' }`, which keeps the reviewer's across the time it waits for the
-executor. An hour-long write costs twice the input price, a five-minute one 1.25 times, and a
-read the same, so an hour pays only when calls come more than five minutes apart. It is for
-Anthropic only: an agent or a role on OpenAI given one is refused with `InvalidAgentConfigError`.
+roles, as `{ reviewer: '1h' }`. An hour-long write costs twice the input price, a five-minute one
+1.25 times, and a read the same, so an hour pays only when calls come more than five minutes
+apart. It is for Anthropic only: OpenAI keeps its cache at least 30 minutes, which cannot be
+changed, and an agent or a role on OpenAI given one is refused with `InvalidAgentConfigError`.
 
 A run also watches for a model that is stuck. Two endings of one command, with the same input,
 are alike when it printed the same, all of it, colors aside and the times a known test runner
@@ -922,7 +1205,9 @@ The planner answers with a plan in phases. With `ask`, the user approves it firs
 carries it out, **Stop** ends the run before any phase, and any other answer is a correction
 the planner plans again with. Each phase goes to the executor, then to its barrier, then to the
 reviewer with the phase's diff. A rejection goes back to the executor, and so does a phase
-whose required checks do not pass.
+whose required checks do not pass. The reviewer keeps its conversation through the run, so it is
+sent the request and the plan once, and again only when the plan changes, and after a rejection,
+the changes since the review that rejected the phase.
 
 `requiredChecks` names the configured commands every phase must pass, each with the values of
 its parameters. A parameter left out is not given, so a run of `test` on some files never counts

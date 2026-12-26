@@ -117,6 +117,8 @@ tags: #mikode-harness #api-design #multi-agent
 
 tags: #mikode-harness #scope-discipline #multi-agent
 
+partially superseded by: "A router chooses the route, and says so in the response" (below) — the fixed flow came first, as decided, but the router decides with Jev's typed answers, not with the reviewer's JSON technique, which stays for a decider on a model API.
+
 **Decision:** build plan → execute → review as a fixed, hardcoded sequence first; defer any dynamic "decide who handles this request" routing to a later phase.
 
 **Context:** it was tempting to design routing (not every request needs the same handling — a greeting shouldn't invoke a full architecture review) at the same time as the first workflow, since the motivating idea was clear from the start.
@@ -150,6 +152,8 @@ partially superseded by: "MiKode owns the conversation on the model APIs, and pr
 ## AgentResponse stays minimal; role-specific meaning lives at the role
 
 tags: #mikode-harness #api-design #structured-output
+
+partially superseded by: "A router chooses the route, and says so in the response" (below) — `AgentResponse` gained `route`, the route the router ran, since a consumer shows which agent handled a run. Roles still parse their own answers.
 
 **Decision:** `AgentResponse` never grew fields for "is this OK or KO" or "which agent to route to." Each orchestration role (reviewer, later router) defines its own schema and parses `response.response: string` itself.
 
@@ -3545,6 +3549,190 @@ month. They still call no part of the harness, so no change to it can change a g
 - Astra's grade can depend on the maintainer's Codex home: an MCP server or a global `AGENTS.md`
   there reaches the judge.
 
+## A later review sends the reviewer only what it does not have
+
+tags: #mikode-harness #orchestration #cost
+
+**Decision:** the reviewer of `PhasedOrchestrator` keeps its conversation through a run, so a
+later review leaves out what that conversation already holds. The request and the plan are sent
+with the run's first review and again only once the plan changed, after a replan. A phase that
+went back to the executor after a review comes back to the reviewer with the changes since that
+review read its diff, not the phase's whole diff again; `showChanges` still gives all of it. A
+replanned phase is reviewed on its whole diff, and so is the first review of a run.
+
+**Context:** the baseline of #186 (`evals/results/2026-11-28T13-54-31-823Z-default-workflow`),
+read with `evals:roles`, put 40 % of the cost on the reviewer, $2.64 of it cache writes. The
+records show its cache did not expire between rounds: each round's first call reads the whole
+earlier conversation from the cache. What it writes is what each round adds, between 8,000 and
+13,000 tokens, and most of it was sent before: the request and the plan in every round, and the
+phase's whole diff again in a review after a rejection. `complex` reviews four times a run.
+
+**Alternatives considered:**
+
+- **A one-hour cache for the reviewer,** as #185 proposes for pauses. Not chosen here: the
+  records show no expired cache, and a one-hour write costs twice the input instead of 1.25
+  times.
+- **A reviewer that starts each review afresh.** Not chosen: it would send everything every
+  round and lose the findings it made before, which a review after a rejection checks against.
+
+**Consequences:**
+
+- A review after a rejection judges the phase from its earlier review and the changes since. A
+  reviewer whose conversation was compacted keeps the request and the plan only as its summary
+  does.
+- The evals measure it: the reviewer's tokens in `evals:roles`, its recall and false alarms in
+  `review-seeded`, which sends one review per case and is unchanged, and false approvals in the
+  tasks.
+
+## A router chooses the route, and says so in the response
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createRouter({ routes, decider })` returns an `Agent` that decides, for each
+request, which of the consumer's agents and workflows runs it, or that none can, and runs it. The
+decision travels in `AgentResponse.route`, with the decider's confidence. When a request continues
+one of two or more earlier requests and the decider cannot tell which, the router asks through
+`RunOptions.ask`. If it cannot ask or the reply leaves the job ambiguous, it stops with
+`which_job` after at most one question. The default decider is Jev, behind the
+`RouteDecider` port, which a consumer can replace.
+
+**Context:** #17 asked for a router; `evals/router/cases.json` fixed what it must get right before it
+existed. The maintainer answered the design's questions on 2026-12-12, in
+[#17](https://github.com/Mikode13/harness/issues/17#issuecomment-7651653212): the route in
+`AgentResponse`, so a consumer such as the CLI shows which agent handled a run; `not_applicable` when
+it would ask and cannot; confidence in the contract, since it helps to debug and adding it later
+would be harder; and Jev as the default, with GPT-6.2 Sol if Jev does not route well enough.
+
+Jev writes no text: it answers typed questions with probabilities. So the router asks it two
+`choice` questions in one call, which route, with `none`, and which earlier request the request
+continues, with `new`, and words its own question to the user from the earlier requests.
+
+**Alternatives considered:**
+
+- **A `route` entry in the run's record.** Not chosen by the maintainer: the response is what a
+  consumer shows. Both bump `runRecordVersion`, since a reader needs the field.
+- **A model on the API writing the decision as JSON**, with the reviewer's validation and retry.
+  Kept for later, as a second decider to compare with Jev on the same cases.
+- **Leaving confidence out until a threshold is tested.** Not chosen by the maintainer.
+
+**Consequences:**
+
+- A breaking change: `runRecordVersion` is 2, as `AgentResponse` gains a field a reader needs.
+- The thresholds at which the router asks are constants: it goes on without asking when the
+  likeliest earlier request is at least 0.8, or no other is at least 0.05. They are
+  [calibrated on Jev's judgements](learnings.md#the-routers-thresholds-on-jev-2026-12-13);
+  another decider may need its own, and choosing between Jev and GPT-6.2 Sol takes paid runs of
+  `pnpm run evals:router`.
+- The order of the decider's scores never chooses a route. `none` tied for first place runs no
+  route. A route must beat `none` to enter a close call, so list order cannot promote a route
+  that the decider rates at or below no match. Among qualifying routes within 0.075 of the
+  best, the first in `createRouter` wins. The maintainer chose this on 2026-12-14 over running no
+  route on a tie, which would refuse a request both routes accept, and over asking the user,
+  since most close calls, such as `fix` against `code-workflow`, are between two ways of doing
+  the same thing. A consumer lists the routes that only read first to have a close call read.
+  Even a low score can win. A minimum confidence waits for enough examples to set one.
+  `hinted-job-readme`, where Jev runs a route for a job none fits, is a known failure kept
+  to compare deciders on.
+- A routed run's `Tokens` count only the route. On 2026-12-14 the maintainer confirmed that
+  Jev's marginal cost is small enough to leave out for now, even at an extra cent per decision.
+  Jev is a separate model that returns probabilities and generates no text. Revisit accounting
+  if we change the deciding model or its role.
+- The router keeps its conversation in memory: it takes no snapshot, and a new router starts
+  with no earlier requests.
+- A route is an `Agent`. A workflow of `createWorkflow`, whose run gives a typed result, becomes
+  one through `workflowAsAgent`, which builds its input from the request and renders its result,
+  stopped or completed, as the answer the router keeps. The maintainer asked for it on
+  [#193](https://github.com/Mikode13/harness/pull/193#issuecomment-7657274811); discovering,
+  composing and saving workflows at run time is #194.
+
+## Changing the effort per message waits until it leaves beta
+
+tags: #mikode-harness #cost #prompt-caching
+
+partially superseded by: "An agent's effort follows the task's complexity, and only rises inside a conversation" (below) — the measurement was made, and settles whether the effort changes inside a conversation.
+
+**Decision:** the harness does not use Anthropic's per-message effort. It stays on the radar. It
+is reconsidered when it leaves beta, or when OpenAI offers an equivalent. Whether #201 changes
+the effort inside a conversation, or fixes it when the conversation starts, is decided from a
+measurement of what a change costs through the cache.
+
+**Context:** #201 adapts each role's effort to the task's complexity. `ClaudeLLMClient` sends the
+effort in each request's `output_config.effort`. Anthropic documents that changing it between two
+requests of one conversation invalidates the cached messages, as changing thinking does. On some
+models it also invalidates the cached tools and system prompt. The cache is what lowers the cost
+of the runs most, so the maintainer asked on 2026-12-15 to measure how much a change costs
+before choosing. `--efforts` on the evals' `agent` path measures it on each provider. OpenAI's
+guide does not say whether its cache survives a change of `reasoning.effort`, but its SDK, from
+`openai` 7.23.0, lists `reasoning_effort_changed` among the reasons a response did not reuse the
+cache. The measurement shows what it costs there.
+
+Anthropic offers a way to change effort that keeps the cache: a `system` message in `messages`
+with empty `content` and an `output_config.effort`, behind the beta
+`mid-conversation-output-config-2026-07-01`. It works on Claude Fable 5.2 and 5.1, Claude Opus 5.5
+and 5, Claude Sonnet 5.5 and Claude Haiku 5.5, with thinking on.
+
+**Alternatives considered:**
+
+- **Adopting the per-message effort now.** Not chosen by the maintainer: it is a beta, only on
+  Anthropic, and the harness keeps both providers behind one contract. It would make the change
+  of effort cost nothing on Claude only.
+- **Fixing the effort per route or role when the conversation starts.** It keeps the cache
+  whole, since it never changes inside a conversation. It is the option the measurement decides
+  on.
+
+**Consequences:**
+
+- #201's verification starts with the measurement: `session` on the `agent` path, with the
+  efforts changing between prompts and all alike, on each provider.
+- When the per-message effort leaves beta, or OpenAI offers one, the cost the measurement finds
+  is what adopting it would save.
+
+## Every conversation starts from a chat route and a coding route
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createDefaultRouter` builds a router with two routes, then the consumer's own:
+`chat`, which answers, explains, discusses and gives opinions, and reads the project's files but
+changes nothing, and `coding`, the planner → executor → reviewer orchestrator. A client sends
+every turn of a conversation to it, the first included. `access` builds the two routes on the
+model APIs, the default, or on the Agent SDKs, as two separate ways to run the same catalog.
+`coding: false` leaves the coding route out. A request no route fits now completes with
+`noRouteAnswer`, which tells the user that none of the agents or workflows here can do it,
+instead of an empty response.
+
+**Context:** [#199](https://github.com/Mikode13/harness/issues/199), part of
+[#198](https://github.com/Mikode13/harness/issues/198): one conversational entry point, so the
+CLI and the API do not each wire the router by hand, and the coding orchestrator is one route
+among others rather than the session's only path. The maintainer decided on 2026-12-15 that
+chat may read but not write, on any provider, and gains web search once the harness has one;
+that a turn with no route ends saying no tool here does it and the conversation goes on; and
+that the model APIs and the Agent SDKs are kept as separate ways to build the routes, the SDKs
+a nice to have dropped at the first complication. The product's
+[MVP](https://github.com/Mikode13/harness-docs/blob/main/mvp.md) runs on the model APIs, so they
+are the default.
+
+**Alternatives considered:**
+
+- **Chat on the Agent SDKs only through their permission prompts.** Not chosen: `readOnly`
+  takes the writing tools away instead, `Read`, `Glob` and `Grep` alone on Claude Code and the
+  read-only sandbox on Codex, so no permission mode, `autoApprove` included, can let chat
+  write.
+- **The no-route message left to each client.** Not chosen: every client would word it apart,
+  and a run that says nothing looks like a failure.
+
+**Consequences:**
+
+- `createAgent` takes `readOnly`. On the Agent SDKs it does not hold an agent to the project's
+  folder or keep it from secrets, as a workspace does on the model APIs: what each may read is
+  its SDK's policy.
+- `'agent-sdk'` takes no `workspace`: the Agent SDKs work in the current working directory.
+- The default routes come first, so a close call between one of them and a consumer's route
+  goes to the default one, and chat, which changes nothing, is listed before coding.
+- `noRouteAnswer` is English, whatever the user's language; chat is told to answer in theirs.
+- The CLI's interactive session moves to it in
+  [harness-cli#30](https://github.com/Mikode13/harness-cli/issues/30). Each route's provider,
+  model and access per user is [#200](https://github.com/Mikode13/harness/issues/200).
+
 ## An agent on Anthropic can keep its cache for an hour
 
 tags: #mikode-harness #cost #prompt-caching
@@ -3581,8 +3769,11 @@ tasks.
 - **Telling the writes of each lifetime apart in `Tokens`.** Not done: an agent's calls have a
   single lifetime, so the evals price a role's writes by the lifetime it was given, under
   `model@1h`. A consumer that mixes lifetimes in one run cannot price it from `Tokens` alone.
-- **A lifetime on OpenAI.** OpenAI keeps its cache as it chooses, and what it offers for a longer
-  retention is not settled.
+- **A lifetime on OpenAI.** Nothing to choose. From `openai` 7.23.0, the Responses API's
+  `prompt_cache_options.ttl` is the least time a cache entry is kept, and `'30m'`, its default, is
+  the only value; OpenAI may keep entries longer. `prompt_cache_retention`, deprecated, bounds the
+  most, and only takes `'24h'` from `gpt-5.5` on. A role on OpenAI thus keeps its cache through a
+  pause of up to 30 minutes at its one write price, 1.25 times the input.
 
 **Consequences:**
 
@@ -3591,3 +3782,214 @@ tasks.
 - The explorers, the committer and the summary of what was undone keep five minutes.
 - A client that serves conversations with long pauses passes `'1h'` to the roles that carry the
   conversation between turns. Whether the CLI or the API does so by default is theirs to decide.
+
+## A routed conversation runs on the execution settings its consumer passes
+
+tags: #mikode-harness #routing #api-design
+
+**Decision:** `createDefaultRouter` takes the execution settings, `access`, `provider`,
+`providers` and `roles`, as plain JSON, and returns a `RoutedConversation` whose `configure` replaces them
+between runs. `roles` sets the provider, model and effort of `chat`, `planner`, `executor` and
+`reviewer`; `provider` keeps every default route on one provider and refuses a role on the
+other; `providers` lists the providers the routes may run on, and refuses a `provider` or a role
+on one it does not list. The decider stays a separate option: Jev, by default, is sent every request whatever the
+settings say. A default route whose settings change is built anew, carrying its model-API
+conversation over by its snapshot, and the router keeps its exchanges. A route that fails ends
+the run with its failure; the router keeps the request, answered with what stopped it, and runs
+no other route, provider or access in its place. The consumer lists, in `accesses`, the
+accesses `configure` may choose; by default only the one the router is created on.
+
+**Context:** [#200](https://github.com/Mikode13/harness/issues/200), part of
+[#198](https://github.com/Mikode13/harness/issues/198): the router decides what work a request
+calls for, and the consumer, the API from a user's saved preferences
+([harness-api#32](https://github.com/Mikode13/harness-api/issues/32)), supplies what that work
+may run on. Automatic fallback to another provider is out of scope.
+
+**Alternatives considered:**
+
+- **A new router for each change of settings.** Not chosen: the router's exchanges live in its
+  memory, so the conversation would end with the settings. Restoring a router across processes
+  is [harness-api#31](https://github.com/Mikode13/harness-api/issues/31).
+- **Settings per run, in `RunOptions`.** Not chosen: `RunOptions` is every agent's, and a route
+  built on other settings needs building, which a run's options cannot do.
+- **Dropping a failed request from the conversation, as before.** Not chosen: a user who changes
+  provider after a failure and says "go on" would continue no job.
+- **No list of permitted providers apart from `provider`.** Proposed because, with two
+  providers, one provider or none says the same. Not chosen: the maintainer accepted the list,
+  which a user's saved preferences can state as such and which still holds with a third
+  provider.
+- **Any access from the settings, with `autoApprove` documented as a bypass on the Agent SDKs,
+  or refusing only the move to `'agent-sdk'` with `autoApprove`.** Not chosen: `autoApprove`
+  means far more on the Agent SDKs, so what may run there is the consumer's call, not a saved
+  preference's. The maintainer chose `accesses`, which answers that for every case, not only
+  `autoApprove`'s.
+- **An access left out keeping the router's current one.** Not chosen by the maintainer: every
+  setting left out takes its default, `access` as well, so a saved preference names its access.
+  `configure` says so when the default is the access it refuses.
+
+**Consequences:**
+
+- `createOrchestrator` takes `roles`, as `createLLMOrchestrator` does.
+- A consumer that lets users switch access lists both in `accesses`, and decides then what
+  `autoApprove` grants on each.
+- The settings a client saves for a router on `'agent-sdk'` name `access`: left out, it is
+  `'model-api'`.
+- The consumer's own routes run as it built them: the settings do not reach them.
+- On the Agent SDKs, or from one access to the other, a route that changes starts afresh; a
+  continuation still brings its earlier answer in the prompt. The maintainer accepted this for
+  now; carrying an Agent SDK session over is work for after the MVP,
+  [#212](https://github.com/Mikode13/harness/issues/212).
+- A failed request's answer reaches the decider, Jev by default, like any earlier answer: the
+  failure's message and cause.
+
+## A router's conversation is taken and restored as a snapshot
+
+**Decision:** `createRouter` returns a `RoutingAgent`, whose `snapshot()` gives the routing
+context between runs as versioned plain JSON, a `RoutingSnapshot`, which its `restore` takes. It
+holds what the next decision reads: the router's session and the latest eight requests it routed,
+each with its answer, its route and the request its job started with. `createDefaultRouter` does
+the same with a `RoutedConversationSnapshot`, a format of its own that composes that one with the
+conversations of `chat` and `coding`, on the model API, since the router builds those agents.
+The routes, the decider and the execution settings are always those of the router that restores
+it. Without `restore`, a router starts empty, whatever session its runs name.
+
+**Context:** [#202](https://github.com/Mikode13/harness/issues/202). The API starts an executor
+for each run ([harness-api#31](https://github.com/Mikode13/harness-api/issues/31)), so a router
+that lives in one process forgot the conversation at every turn. The prompt, the run record and
+the response were checked first, and they do not hold enough to build the context again:
+
+- Which earlier request a request continues is nowhere when the decider said so clearly, so its
+  job, and the request the router keeps for it, cannot be known.
+- A run that failed ends its record without the route that ran it.
+- A question the router asked, about which job continues, is recorded as one its route asked, so
+  a free-text answer cannot be told to be part of the request.
+
+**Alternatives considered:**
+
+- **Those three in the run record, and the consumer builds the context from it.** Not chosen: each
+  consumer would copy the router's rules for what it keeps, such as a continuation's request and a
+  failure's answer, and get another context when they change. New fields a reader needs would also
+  change `runRecordVersion`.
+- **The consumer passes `RoutedExchange`s.** Not chosen: they do not hold the job, and without a
+  version an incompatible one is not told apart.
+- **The routing context alone from `createDefaultRouter` too.** Proposed first, as #202 asks for no
+  more. Not chosen by the maintainer: the consumer cannot reach the agents the router builds, so in a
+  router built for each request `chat` would remember only the request it continues.
+- **The default routes' conversations as optional fields of `RoutingSnapshot`.** Not chosen: one
+  type for both routers would let `createRouter` take conversations it has no route for.
+- **A storage port, or a lookup by session.** Not chosen: the harness stores nothing, and a
+  session can outlive its active conversation.
+
+**Consequences:**
+
+- The record's entries do not change, nor does `runRecordVersion`.
+- A consumer stores the snapshot once `run()` settles, also when it rejects. A process that dies
+  in a run leaves the last one stored, without that run.
+- The snapshot has the whole answers, as the router keeps them, not cut as Jev is sent them.
+- A default router's snapshot grows with its conversations, which hold the files their agents
+  read and the output of their commands, and is to be stored as those would be.
+- A conversation the new router has no use for, on the Agent SDKs or of a coding route left out, is
+  dropped, as a router that moves to the Agent SDKs drops it. Carrying one over there is
+  [#212](https://github.com/Mikode13/harness/issues/212).
+- What the agents of the consumer's own routes keep is not in it: the consumer built them, and
+  restores each with its own snapshot.
+
+## An agent's effort follows the task's complexity, and only rises inside a conversation
+
+tags: #mikode-harness #cost #prompt-caching #routing
+
+**Decision:** a run can say how hard its task is, `RunOptions.complexity`: `trivial`, `simple`,
+`complex` or `very_complex`. An agent, or a role, with `effortByComplexity` takes its reasoning
+effort from it. Inside a conversation the effort only rises: it is the highest its runs asked for,
+kept in the conversation's snapshot. Without a policy, nothing changes. A router can estimate the
+complexity in the call that chooses the route, with `estimateComplexity`.
+
+**Context:** [#201](https://github.com/Mikode13/harness/issues/201) asked for an effort resolved
+for each run, and never stored, once a measurement said what a change costs.
+[The measurement](learnings.md#the-measurement-of-changing-the-effort-mid-conversation-2026-12-22)
+found that each change writes the conversation to the cache again, on both providers, which costs
+what the lower effort saves or more, and should cost more the longer the conversation. Lowering
+the effort therefore saves nothing. Raising it is paid for once, when a harder task may need it.
+
+**Alternatives considered:**
+
+- **An effort for each run, up or down,** as the issue asked. Not chosen by the maintainer: the
+  measurement shows it costs as much as it saves, or more.
+- **Fixing the effort when the conversation starts.** It never pays for a change, but a migration
+  asked for after a greeting would run at the greeting's effort. Not chosen by the maintainer.
+- **Keeping the highest complexity instead of the highest effort.** Not chosen: a run without a
+  complexity uses the configured effort, which no complexity stands for, and a later one could
+  then go below it.
+- **Taking the complexity of the request that started the job as the least of a continuation's,**
+  as the issue says. It takes that of the request it continues, which already holds the job's: a
+  job that starts simple and turns complex stays complex at its next "go on".
+- **Estimating by default.** Not chosen until it was measured: another question in Jev's call could
+  move the routes. It is on since
+  [the default mix has a policy](#the-default-mix-has-an-effort-for-each-complexity-and-the-router-estimates-it).
+
+**Consequences:**
+
+- After one very complex task, the trivial requests that follow in that conversation keep its
+  effort. A new conversation starts again from its first task.
+- A policy that lowers the effort as the complexity rises, counting the configured effort for a
+  complexity it leaves out, is refused, as is an effort the provider does not support, when the
+  agent is built.
+- The effort reached belongs to a provider's cache: a conversation restored on another provider
+  starts anew, and one restored on another model of the same provider keeps it.
+- A conversation that ran without a policy, restored on the same provider by an agent with one, has
+  reached that agent's configured effort: its snapshot does not say which effort it ran at.
+- `ConversationSnapshot` stays at version 1 with an optional `effort`, which only an agent with a
+  policy writes. An earlier release refuses a snapshot that has it, as an `InvalidSnapshotError`.
+- A `complexity` in the run's options wins over the router's estimate, which the response still
+  carries.
+- The record says the three apart: `route.complexity.estimate`, `route.complexity.effective`, and an
+  `effort` event for each agent. No reader needs them to be correct, so `runRecordVersion` stays. A
+  routed run that fails has no `route` in its record, so it keeps the effective complexity, in its
+  `effort` events, but not the estimate.
+- The margin of 0.075 that prefers the harder complexity is a constant apart from the routes' own,
+  and is not calibrated yet.
+
+## The default mix has an effort for each complexity, and the router estimates it
+
+tags: #mikode-harness #cost #routing #orchestration
+
+**Decision:** the roles of `createLLMOrchestrator` without a provider have an
+`effortByComplexity`:
+
+| Complexity          | Planner  | Executor | Reviewer |
+| ------------------- | -------- | -------- | -------- |
+| `trivial`, `simple` | `medium` | `medium` | `medium` |
+| `complex`           | `high`   | `high`   | `high`   |
+| `very_complex`      | `high`   | `xhigh`  | `xhigh`  |
+
+A run without a complexity keeps the configured efforts, `high`, `xhigh` and `high`. The default
+decider estimates the complexity unless `estimateComplexity` is `false`, since without an estimate
+no routed run would use the policy.
+
+**Context:** [#201](https://github.com/Mikode13/harness/issues/201) left the default for after the
+measurements. [They found](learnings.md#the-measurement-of-an-effort-for-each-complexity-2026-12-24)
+that `medium` cost less on two of three simple tasks and passed as many; that `high` was enough to
+execute the harder ones; that everything at `xhigh` on the hardest cost 69 % more a run, and that no
+run then approved work that fails, as two of six did with the reviewer at `high`; and that the
+estimate moved no route.
+
+**Alternatives considered:**
+
+- **`low` for `trivial`.** Not chosen: no task of the evals is trivial, so nothing measured it.
+- **The planner at `xhigh` for `very_complex`.** Not chosen: its plans covered no more on `plan`.
+- **The reviewer at `high` for `very_complex`,** the first recommendation, on three runs a side.
+  Three more runs with the reviewer at `high` approved failing work once again. The maintainer chose
+  `xhigh`: the hardest work is where a false approval costs the most.
+- **A policy for the other roles too:** those of one provider, those of `createOrchestrator` and
+  `chat`. Not chosen: they run other models, and nothing measured them.
+
+**Consequences:**
+
+- With a router, a simple request to `coding` costs less by default, and a very complex one more.
+- A role a consumer names in `roles` replaces the default one whole, its policy included.
+- The snapshot of an orchestrator on the default mix now holds each role's `effort`, which an
+  earlier release refuses.
+- The reviewer at `xhigh` was measured with the planner at `xhigh` too, never alone, and on few
+  runs. Jev called a request like `event-log` `complex`, so routed runs may seldom reach it.
+- The evals give each run its complexity, so a measurement of the default mix now runs on this
+  policy. A role given with `--role` has none, and `--effort-policy` replaces it.

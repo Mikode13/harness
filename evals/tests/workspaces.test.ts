@@ -66,7 +66,7 @@ function ownExportWorkspace(task: ReturnType<typeof loadTask>): string {
 
 describe('runMutants', () => {
 	it('lets every mutant survive, without failing, when the agents never wrote their target', () => {
-		const task = loadTask('complex');
+		const task = loadTask('event-log');
 		const workspace = prepareWorkspace(task);
 		try {
 			const mutants = runMutants(task, workspace);
@@ -80,7 +80,7 @@ describe('runMutants', () => {
 	});
 
 	it('leaves out of the judging the tests that fail on the reference, and judges by the rest', () => {
-		const task = loadTask('complex');
+		const task = loadTask('event-log');
 		const workspace = ownExportWorkspace(task);
 		try {
 			const mutants = runMutants(task, workspace);
@@ -97,7 +97,7 @@ describe('runMutants', () => {
 	});
 
 	it('says why, when no test of the agents passes on the reference', () => {
-		const task = loadTask('complex');
+		const task = loadTask('event-log');
 		const workspace = ownExportWorkspace(task);
 		try {
 			const mutants = runMutants(task, workspace, ['tests/own.test.ts']);

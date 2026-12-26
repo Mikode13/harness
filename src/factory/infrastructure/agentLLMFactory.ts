@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { Agent, AgentResponse, RunOptions } from '#src/agent/domain/agent';
+import type { EffortByComplexity } from '#src/agent/domain/complexity';
 import { RecordingAgent } from '#src/agent/domain/recordingAgent';
 import { newSession } from '#src/agent/domain/session';
 import {
@@ -8,13 +9,14 @@ import {
 	type SessionAgent,
 	type SessionSnapshot,
 	sessionFormat,
+	snapshotInRun,
 } from '#src/agent/domain/snapshot';
 import type { Session } from '#src/shared/domain/session';
 import type { Transcript, TranscriptCallback } from '#src/agent/domain/transcript';
 import type { HistoryReader } from '#src/engines/domain/model/historyFollower';
 import { type Compactor, recentKeptSteps } from '#src/engines/domain/model/compactor';
 import { LLMAgent } from '#src/engines/domain/model/llmAgent';
-import { type RestoredConversation, snapshotInRun } from '#src/engines/domain/model/agentSnapshot';
+import type { RestoredConversation } from '#src/engines/domain/model/agentSnapshot';
 import { JevContextTriage } from '#src/llm/infrastructure/jevContextTriage';
 import type { LLMClient } from '#src/llm/domain/llm';
 import {
@@ -89,7 +91,12 @@ import {
 	createTrackedReadFiles,
 } from '#src/tools/infrastructure/trackedReadFile';
 import { createWorkspaceTools } from '#src/tools/infrastructure/workspaceTools';
-import { isAgentProvider, orchestratorRolesFor, type Role } from './agentFactory.ts';
+import {
+	isAgentProvider,
+	orchestratorRolesFor,
+	type Role,
+	withRoleModels,
+} from './agentFactory.ts';
 import {
 	agentProviders,
 	type AgentModel,
@@ -135,6 +142,15 @@ export interface CreateLLMAgentOptions {
 	model?: AgentModel;
 	/** Defaults to `'high'`. The provider's client rejects an effort it does not support. */
 	reasoningEffort?: ReasoningEffort;
+	/**
+	 * The reasoning effort for a task of each complexity, such as `{ trivial: 'low', very_complex:
+	 * 'max' }`, for a run whose `RunOptions.complexity` says it; one left out keeps
+	 * `reasoningEffort`. Inside a conversation the effort only rises, since changing it makes the
+	 * provider cache the conversation again. A run without a complexity asks for
+	 * `reasoningEffort`. Refused when it holds an effort the provider does not support, or lowers
+	 * the effort as the complexity rises. Without it, every run has `reasoningEffort`.
+	 */
+	effortByComplexity?: EffortByComplexity<ReasoningEffort>;
 	/**
 	 * How long Anthropic keeps the agent's cached prompt after the last call that read it: `'5m'`,
 	 * the default, or `'1h'`, for an agent whose next call may come more than five minutes later,
@@ -292,56 +308,6 @@ function perRole<T extends number | undefined>(
 }
 
 /**
- * `base` with each role `given` names in its place. The model and the effort are checked by the
- * role's client, which refuses one its provider does not support.
- *
- * @throws {InvalidAgentConfigError} for a value that is not an object of roles, a role that does
- * not exist, or one without a known provider, a model and an effort.
- */
-function withRoleModels(
-	base: Record<OrchestratorRole, Role>,
-	given: unknown,
-): Record<OrchestratorRole, Role> {
-	if (given === undefined) return base;
-	const example =
-		'{ "reviewer": { "provider": "anthropic", "model": "sonnet", "reasoningEffort": "high" } }';
-	// Untyped input, such as a configuration file, can hold anything here.
-	if (typeof given !== 'object' || given === null || Array.isArray(given)) {
-		throw new InvalidAgentConfigError(`roles must be an object of roles, such as ${example}`);
-	}
-	const chosen = { ...base };
-	for (const [role, value] of Object.entries(given as Record<string, unknown>)) {
-		// `in` would accept names every object inherits, such as `constructor`.
-		if (!Object.hasOwn(base, role)) {
-			throw new InvalidAgentConfigError(
-				`roles names a role that does not exist: ${role}; expected planner, executor or reviewer`,
-			);
-		}
-		// A role given as `undefined`, which untyped input can do, keeps its own.
-		if (value === undefined) continue;
-		const { provider, model, reasoningEffort } = (
-			typeof value === 'object' && value !== null ? value : {}
-		) as Record<string, unknown>;
-		if (
-			typeof provider !== 'string' ||
-			!isAgentProvider(provider) ||
-			typeof model !== 'string' ||
-			typeof reasoningEffort !== 'string'
-		) {
-			throw new InvalidAgentConfigError(
-				`roles.${role} needs a provider, anthropic or openai, a model and a reasoningEffort, such as ${example}`,
-			);
-		}
-		chosen[role as OrchestratorRole] = {
-			provider,
-			model: model as AgentModel,
-			reasoningEffort: reasoningEffort as ReasoningEffort,
-		};
-	}
-	return chosen;
-}
-
-/**
  * Each role's cache lifetime, `undefined` for one left out. The lifetime itself is checked by
  * the role's client, and a role on OpenAI given one is refused when it is built.
  *
@@ -380,7 +346,8 @@ export interface CreateLLMOrchestratorOptions extends CreateOrchestratorOptions 
 	 * sends follow its provider, and the committer the executor's, on that provider's cheaper
 	 * model, as they do by default; the summary of what the user undid comes from the planner's
 	 * provider for every role. A model or effort the provider does not support is refused when
-	 * the role is built.
+	 * the role is built. Each role of the default mix has an `effortByComplexity`; a role named
+	 * here has only the one it is given.
 	 */
 	roles?: RoleModels;
 	/**
@@ -601,12 +568,47 @@ function llmClientFor(
  * keeps its own default mix. On the evals, GPT-6.2 Sol planning and Sonnet reviewing cost 41% to
  * 70% less than the earlier mix (GPT-5.6 Sol, GPT-5.6 Luna and Opus) on every task, and kept its
  * quality once the roles were told to fix the defect a failing check points at; GPT-6 Luna in
- * place of GPT-5.6 Luna changed neither the quality nor, but on `complex`, the cost.
+ * place of GPT-5.6 Luna changed neither the quality nor, but on `event-log`, the cost.
+ *
+ * A run that says how hard its task is moves their efforts. On the evals, `medium` cost less on
+ * most simple tasks and passed as many; `high` was enough to execute a harder one; and a reviewer
+ * at `xhigh` is kept for the hardest, where it costs the most. No task measured `trivial`, so it
+ * goes no lower than `simple`.
  */
 const llmDefaultRoles = {
-	planner: { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'high' },
-	executor: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'xhigh' },
-	reviewer: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' },
+	planner: {
+		provider: 'openai',
+		model: 'gpt-6.2-sol',
+		reasoningEffort: 'high',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'high',
+		},
+	},
+	executor: {
+		provider: 'openai',
+		model: 'gpt-6-luna',
+		reasoningEffort: 'xhigh',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'xhigh',
+		},
+	},
+	reviewer: {
+		provider: 'anthropic',
+		model: 'sonnet',
+		reasoningEffort: 'high',
+		effortByComplexity: {
+			trivial: 'medium',
+			simple: 'medium',
+			complex: 'high',
+			very_complex: 'xhigh',
+		},
+	},
 } as const satisfies Record<'planner' | 'executor' | 'reviewer', Role>;
 
 /**
@@ -690,6 +692,7 @@ function buildLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt,
 		tools,
@@ -706,6 +709,7 @@ function buildLLMAgent(
 	}: {
 		model?: AgentModel;
 		reasoningEffort?: ReasoningEffort;
+		effortByComplexity?: EffortByComplexity | undefined;
 		cacheLifetime?: CacheLifetime | undefined;
 		systemPrompt: string;
 		tools: AgentTool[];
@@ -743,6 +747,7 @@ function buildLLMAgent(
 		...(onTranscript ? { onTranscript } : {}),
 		...(writeRoots ? { writeRoots } : {}),
 		...(restore ? { restore } : {}),
+		...(effortByComplexity === undefined ? {} : { effortByComplexity }),
 		compactor: compactorFor(chosen, compactAt, compaction),
 	});
 	// LLMAgent records nothing from a failed call, so the original prompt is the whole story.
@@ -800,6 +805,7 @@ export function createLLMAgent(
 	{
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt,
 		tools = [],
@@ -826,6 +832,7 @@ export function createLLMAgent(
 	const agent = buildLLMAgent(provider, {
 		model,
 		reasoningEffort,
+		effortByComplexity,
 		cacheLifetime,
 		systemPrompt: workspace
 			? withGuidance(systemPrompt, workspaceGuidance(workspace.roots))
@@ -1218,7 +1225,7 @@ export async function createLLMOrchestrator({
 			onTranscript: transcriptsOf('explorer'),
 		});
 	const reader = async (
-		{ provider, model, reasoningEffort }: Role,
+		{ provider, model, reasoningEffort, effortByComplexity }: Role,
 		role: CommandRole,
 		systemPrompt: string,
 	) =>
@@ -1226,6 +1233,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles[role] } : {}),
 			model,
 			reasoningEffort,
+			effortByComplexity,
 			cacheLifetime: lifetimes[role],
 			systemPrompt,
 			tools: [
@@ -1261,6 +1269,7 @@ export async function createLLMOrchestrator({
 			...(restored ? { restore: restored.roles.executor } : {}),
 			model: executor.model,
 			reasoningEffort: executor.reasoningEffort,
+			effortByComplexity: executor.effortByComplexity,
 			cacheLifetime: lifetimes.executor,
 			systemPrompt: prompt(
 				'executor',

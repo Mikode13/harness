@@ -7,6 +7,7 @@ import type {
 	CodexReasoningEffort,
 } from '#src/engines/codex/infrastructure/model/codexAgent';
 import type { OpenAIModel } from '#src/llm/infrastructure/openAILLMClient';
+import type { EffortByComplexity } from '#src/agent/domain/complexity';
 import type { ILogger } from '#src/shared/domain/logger';
 
 /** Named after the company, not the product: one provider can be reached by an SDK or an API. */
@@ -23,6 +24,8 @@ export interface RoleModel {
 	provider: AgentProvider;
 	model: AgentModel;
 	reasoningEffort: ReasoningEffort;
+	/** The effort for a task of each complexity, as `CreateLLMAgentOptions.effortByComplexity`. */
+	effortByComplexity?: EffortByComplexity<ReasoningEffort>;
 }
 
 export interface CreateOrchestratorOptions {
@@ -31,6 +34,11 @@ export interface CreateOrchestratorOptions {
 	 * default OpenAI plans and executes, and Anthropic reviews.
 	 */
 	provider?: AgentProvider;
+	/**
+	 * The provider, model and reasoning effort of each role it names, over the ones `provider`
+	 * chooses, as `CreateLLMOrchestratorOptions.roles`, with the models of `createAgent`.
+	 */
+	roles?: Partial<Record<'planner' | 'executor' | 'reviewer', RoleModel>>;
 	/** Maps to each provider's permission-bypass mode. Defaults to `false`. */
 	autoApprove?: boolean;
 	/**

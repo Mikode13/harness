@@ -18,13 +18,17 @@ import {
 	createFileTools,
 	createLLMAgent,
 	createLLMOrchestrator,
+	type EffortByComplexity,
+	isLLMReasoningEffortOf,
 	type RoleCacheLifetimes,
 	type RoleModel,
 	type RoleModels,
 	type RunEntry,
 	type SessionSnapshot,
+	taskComplexities,
 	type Verification,
 } from '../../src/index.ts';
+import { ConversationEffort } from '../../src/agent/domain/complexity.ts';
 import { recordedFailureOf } from '../../src/agent/domain/recordingAgent.ts';
 
 import {
@@ -78,7 +82,10 @@ export type Path = (typeof paths)[number];
 /** How one eval run is set up. */
 export interface RunSettings {
 	profile: Profile;
-	/** The roles' providers, models and efforts over the profile's, as `createLLMOrchestrator` takes them. */
+	/**
+	 * The roles' providers, models, efforts and efforts by complexity over the profile's, as
+	 * `createLLMOrchestrator` takes them.
+	 */
 	roles?: RoleModels;
 	path: Path;
 	/** Where this run's files go: its result, its records and the workspace it left. */
@@ -87,6 +94,13 @@ export interface RunSettings {
 	judges: readonly JudgeName[];
 	/** Replaces the task's pause between prompts, to try a task quickly. */
 	pauseMinutes?: number;
+	/**
+	 * On the `agent` path, the effort of each prompt in place of the executor's, one for each of
+	 * the task's prompts. The agent is built again from its saved conversation before each prompt
+	 * after the first, as a server would, so a change of effort mid-conversation shows what it
+	 * costs through the cache.
+	 */
+	efforts?: readonly RoleModel['reasoningEffort'][];
 	/**
 	 * How long Anthropic keeps the cache of each role it names, as `createLLMOrchestrator`
 	 * takes it; on the `agent` path, the executor's is the agent's. Each role it keeps for an hour
@@ -198,6 +212,83 @@ export function cacheLifetimesFromArguments(
 		return undefined;
 	}
 	return Object.fromEntries(hourLong.map(role => [role, '1h' as const]));
+}
+
+/**
+ * The run's roles with the effort policies a command line asks for: each of `given`, as
+ * `complexity:effort,...` for every role that runs, or `role=complexity:effort,...` for that one,
+ * in place of any before it. Each is checked now as the role would check it, so a wrong one fails
+ * before anything is paid for.
+ *
+ * @throws {Error} naming what is malformed, or a policy its role cannot follow.
+ */
+export function withEffortPolicies(
+	given: readonly string[],
+	settings: Pick<RunSettings, 'profile' | 'roles' | 'path'>,
+): RoleModels | undefined {
+	if (given.length === 0) return settings.roles;
+	const roles = rolesOf(settings);
+	// One agent on the executor's model carries out the `agent` path: the other roles never run.
+	const running = settings.path === 'agent' ? (['executor'] as const) : roleNames;
+	// The last policy given for each role: one a later policy replaces is never checked against it.
+	const chosen = new Map<
+		RoleName,
+		{ given: string; policy: EffortByComplexity<RoleModel['reasoningEffort']> }
+	>();
+	for (const each of given) {
+		const [first = '', second, ...rest] = each.split('=');
+		if (rest.length > 0) {
+			throw new Error(`"${each}" is not complexity:effort,... or role=complexity:effort,...`);
+		}
+		const role = running.find(known => known === first);
+		if (second !== undefined && role === undefined) {
+			throw new Error(`"${each}" names no role that runs: ${running.join(', ')}`);
+		}
+		const policy = effortPolicyOf(second ?? first);
+		for (const name of role ? [role] : running) chosen.set(name, { given: each, policy });
+	}
+	for (const [name, { given: text, policy }] of chosen) {
+		const { provider, reasoningEffort } = roles[name];
+		try {
+			new ConversationEffort({
+				configured: reasoningEffort,
+				policy,
+				check: effort => {
+					if (isLLMReasoningEffortOf(provider, effort)) return effort;
+					throw new Error(`"${effort}" is not a reasoning effort of ${provider}`);
+				},
+			});
+		} catch (error) {
+			throw new Error(
+				`"${text}", for the ${name}: ${error instanceof Error ? error.message : String(error)}`,
+				{ cause: error },
+			);
+		}
+		roles[name] = { ...roles[name], effortByComplexity: policy };
+	}
+	return roles;
+}
+
+/** A policy as `complexity:effort,...`, its complexities in their own order whatever the text's. */
+function effortPolicyOf(text: string): EffortByComplexity<RoleModel['reasoningEffort']> {
+	const efforts = new Map<string, string>();
+	for (const pair of text.split(',')) {
+		const [complexity, effort, ...rest] = pair.split(':');
+		if (!complexity || !effort || rest.length > 0) {
+			throw new Error(`"${pair}" is not complexity:effort, such as simple:medium`);
+		}
+		if (!taskComplexities.some(known => known === complexity)) {
+			throw new Error(`"${complexity}" is not a complexity: ${taskComplexities.join(', ')}`);
+		}
+		if (efforts.has(complexity)) throw new Error(`"${text}" gives ${complexity} twice`);
+		efforts.set(complexity, effort);
+	}
+	return Object.fromEntries(
+		taskComplexities.flatMap(complexity => {
+			const effort = efforts.get(complexity);
+			return effort === undefined ? [] : [[complexity, effort]];
+		}),
+	);
 }
 
 /** Each role's provider, model and effort: the profile's, with the run's `roles` over them. */
@@ -489,8 +580,11 @@ export interface TaskResult {
 /** One task's agent across its prompts, and how a server would restart it between two. */
 interface TaskAgent {
 	readonly agent: Agent;
-	/** Saves its conversations through JSON and builds it afresh from them. */
-	restart(): Promise<TaskAgent>;
+	/**
+	 * Saves its conversations through JSON and builds it afresh from them, at `effort` when given:
+	 * only the `agent` path takes one.
+	 */
+	restart(effort?: RoleModel['reasoningEffort']): Promise<TaskAgent>;
 }
 
 /** The workflow of `createLLMOrchestrator`, with the task's commands and required checks. */
@@ -521,12 +615,17 @@ async function workflowOf(
 }
 
 /**
- * One agent of `createLLMAgent` on the executor's provider, model and effort, with the executor's
+ * One agent of `createLLMAgent` on the executor's provider, model, effort and policy, with the executor's
  * file tools, the task's commands and its formatter. Nothing requires its checks: it is told to
  * run them, which is what a workflow's required checks and review add.
  */
 async function directAgentOf(settings: RunSettings, workspace: string): Promise<TaskAgent> {
-	const { provider, model, reasoningEffort } = rolesOf(settings).executor;
+	const {
+		provider,
+		model,
+		reasoningEffort: executorEffort,
+		effortByComplexity,
+	} = rolesOf(settings).executor;
 	const workspaceOptions = {
 		roots: [{ path: workspace, access: 'write' as const }],
 		stateDirectory: stateDirectoryOf(workspace),
@@ -535,10 +634,15 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 		commands: taskCommands(),
 		formatter: taskFormatter,
 	});
-	const build = (restore?: ConversationSnapshot) =>
+	const build = (
+		reasoningEffort: RoleModel['reasoningEffort'] | undefined,
+		restore?: ConversationSnapshot,
+	) =>
 		createLLMAgent(provider, {
 			model,
 			reasoningEffort,
+			// `--efforts` gives each prompt its effort, so the role's own policy must not move it.
+			...(effortByComplexity && !settings.efforts ? { effortByComplexity } : {}),
 			...(settings.cacheLifetimes?.executor
 				? { cacheLifetime: settings.cacheLifetimes.executor }
 				: {}),
@@ -548,14 +652,23 @@ async function directAgentOf(settings: RunSettings, workspace: string): Promise<
 			autoApprove: true,
 			...(restore ? { restore } : {}),
 		});
-	const wrap = (agent: ReturnType<typeof build>): TaskAgent => ({
+	const wrap = (
+		agent: ReturnType<typeof build>,
+		effort: RoleModel['reasoningEffort'] | undefined,
+	): TaskAgent => ({
 		agent,
-		restart: () =>
-			Promise.resolve(
-				wrap(build(JSON.parse(JSON.stringify(agent.snapshot())) as ConversationSnapshot)),
-			),
+		restart: next => {
+			const kept = next ?? effort;
+			return Promise.resolve(
+				wrap(
+					build(kept, JSON.parse(JSON.stringify(agent.snapshot())) as ConversationSnapshot),
+					kept,
+				),
+			);
+		},
 	});
-	return wrap(build());
+	const first = settings.efforts?.[0] ?? executorEffort;
+	return wrap(build(first), first);
 }
 
 /**
@@ -575,7 +688,8 @@ export async function runTask(task: Task, settings: RunSettings): Promise<TaskRe
 		if (index > 0) {
 			if (pause > 0) await sleep(pause * 60_000);
 			// As a server would: the session through JSON, into an agent built afresh.
-			if (task.restoreBetween) current = await current.restart();
+			const effort = settings.efforts?.[index];
+			if (task.restoreBetween || effort !== undefined) current = await current.restart(effort);
 		}
 		const agent = current.agent;
 		const recorder = new Recorder(join(settings.folder, `record-${String(index + 1)}.jsonl`));
@@ -584,6 +698,7 @@ export async function runTask(task: Task, settings: RunSettings): Promise<TaskRe
 		try {
 			response = await agent.run(taskFile(task, file), {
 				signal: AbortSignal.timeout(90 * 60_000),
+				complexity: task.complexities[index],
 				onRecord: recorder.take,
 			});
 		} catch {
@@ -702,6 +817,7 @@ export async function runPlan(task: Task, settings: RunSettings): Promise<PlanRe
 	try {
 		await agent.run(request, {
 			signal: AbortSignal.timeout(30 * 60_000),
+			complexity: task.complexities[0],
 			ask,
 			onRecord: recorder.take,
 		});
@@ -850,17 +966,18 @@ export async function runReview(task: Task, settings: RunSettings): Promise<Revi
 				}),
 				{
 					signal: AbortSignal.timeout(20 * 60_000),
+					complexity: task.complexities[0],
 					onProgress: event => {
-						recorder.take({ version: 1, type: 'progress', event });
+						recorder.take({ version: 2, type: 'progress', event });
 					},
 				},
 			);
 			answer = response.response;
 			// The run's end, as a recording agent would write it: the case's metrics read its outcome there.
-			recorder.take({ version: 1, type: 'end', outcome: 'completed', response });
+			recorder.take({ version: 2, type: 'end', outcome: 'completed', response });
 		} catch (error) {
 			recorder.take({
-				version: 1,
+				version: 2,
 				type: 'end',
 				outcome: 'failed',
 				failure: recordedFailureOf(error),

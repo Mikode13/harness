@@ -227,6 +227,7 @@ export interface Measurement {
 		profile: string;
 		path: string;
 		roles?: unknown;
+		efforts?: readonly string[];
 		cacheLifetimes?: unknown;
 		judges: readonly string[];
 	};
@@ -260,6 +261,7 @@ export function sideOf(
 			meta.profile,
 			meta.path,
 			meta.roles ?? null,
+			meta.efforts ?? null,
 			meta.cacheLifetimes ?? null,
 			[...meta.judges].sort(),
 		]);
@@ -272,7 +274,7 @@ export function sideOf(
 		}
 		if (settings(measurement) !== settings(first)) {
 			side.problems.push(
-				`${folder} ran other roles, cache lifetimes, path or judges than ${first.folder}, so its numbers do not mix`,
+				`${folder} ran other roles, efforts, cache lifetimes, path or judges than ${first.folder}, so its numbers do not mix`,
 			);
 		}
 		for (const [task, runs] of Object.entries(measurement.summaries)) {

@@ -1,3 +1,4 @@
+import type { Effort } from '#src/shared/domain/effort';
 import type { Tokens } from '#src/shared/domain/tokens';
 import type { Message } from './message.ts';
 import type { NativeTool, ToolDefinition } from './tool.ts';
@@ -36,7 +37,17 @@ export interface LLMClient {
 	 * @throws {InvalidAgentConfigError} for a threshold the provider cannot take.
 	 */
 	checkCompactAt?(compactAt: number): void;
+	/** The reasoning effort of a call that names none. */
+	readonly reasoningEffort?: Effort;
 	/**
+	 * `effort`, once it is known to be one `send` takes. Missing when the client takes none.
+	 *
+	 * @throws {InvalidAgentConfigError} for an effort the provider does not support.
+	 */
+	checkEffort?(effort: string): Effort;
+	/**
+	 * @param reasoningEffort the call's effort, one `checkEffort` returned; without it, the
+	 * client's own.
 	 * @param compactAt the tokens of context at which the provider compacts it inside this call,
 	 * answering with its summary first; `now` compacts it whatever its size, as far as the
 	 * provider can. Without it, the call never compacts.
@@ -46,7 +57,13 @@ export interface LLMClient {
 			context,
 			tools,
 			compactAt,
-		}: { context: Message[]; tools: ToolDefinition[]; compactAt?: number | 'now' | undefined },
+			reasoningEffort,
+		}: {
+			context: Message[];
+			tools: ToolDefinition[];
+			compactAt?: number | 'now' | undefined;
+			reasoningEffort?: Effort | undefined;
+		},
 		signal: AbortSignal,
 	): Promise<LLMResponse>;
 }

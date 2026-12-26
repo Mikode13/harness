@@ -2,6 +2,7 @@ import { RunInProgressError } from '#src/agent/domain/oneRunAtATime';
 import type { RunContext } from '#src/agent/domain/runContext';
 import { conversationFormat, type ConversationSnapshot } from '#src/agent/domain/snapshot';
 import type { Conversation, ConversationState } from '#src/llm/domain/conversation';
+import type { Effort } from '#src/shared/domain/effort';
 import type { Session } from '#src/shared/domain/session';
 
 /**
@@ -15,17 +16,7 @@ export interface RestoredConversation {
 	/** The history `seenRevision` counts in, when the agent had followed one. */
 	history?: string;
 	context?: { tokens: number; source?: string };
-}
-
-/** Why a snapshot is not taken while a run works on the agent. */
-export function snapshotInRun(): RunInProgressError {
-	return new RunInProgressError(
-		'The agent has a run in progress, so its snapshot cannot be taken',
-		{
-			cause:
-				'A run is recorded only once it ends, so a snapshot is taken between runs. Take it once run() settles.',
-		},
-	);
+	effort?: { reached: Effort; source?: string };
 }
 
 /**
@@ -77,6 +68,7 @@ export function conversationSnapshotOf({
 	seenRevision,
 	history,
 	contextTokens,
+	effort,
 	source,
 }: {
 	conversation: Conversation;
@@ -86,7 +78,9 @@ export function conversationSnapshotOf({
 	history: string | undefined;
 	/** The tokens of context the model was last sent, when known. */
 	contextTokens: number | undefined;
-	/** The `providerDataSource` of the client that counted them. */
+	/** The effort no later run goes below, under a policy. */
+	effort: Effort | undefined;
+	/** The `providerDataSource` of the client that counted the tokens and took the effort. */
 	source: string | undefined;
 }): ConversationSnapshot {
 	const { initial, turns, current } = conversation.state();
@@ -102,5 +96,8 @@ export function conversationSnapshotOf({
 		...(contextTokens === undefined
 			? {}
 			: { context: { tokens: contextTokens, ...(source === undefined ? {} : { source }) } }),
+		...(effort === undefined
+			? {}
+			: { effort: { reached: effort, ...(source === undefined ? {} : { source }) } }),
 	};
 }

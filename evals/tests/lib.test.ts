@@ -13,13 +13,22 @@ import {
 } from '../lib/compare.ts';
 import { itemsOf, planCoverage, rubricScore } from '../lib/judge.ts';
 import { metricsOf } from '../lib/metrics.ts';
-import { loadRouterCases, problemsOf, type RouterCases } from '../lib/router.ts';
+import {
+	exchangesOf,
+	loadRouterCases,
+	problemsOf,
+	scoreRouterCase,
+	type RouterCases,
+} from '../lib/router.ts';
+import type { RouteDecider } from '../../src/routing/domain/router.ts';
 import { costOf, costOfKey, hourLongKey, priceKey } from '../lib/prices.ts';
 import {
 	cacheLifetimesFromArguments,
 	modelsOf,
 	rolesFromArguments,
 	type TaskResult,
+	withEffortPolicies,
+	rolesOf,
 } from '../lib/runners.ts';
 import { loadTask } from '../lib/tasks.ts';
 import {
@@ -31,7 +40,7 @@ import {
 import { type RunSummary, summaryOf } from '../lib/summary.ts';
 
 const tokens = { inputTokens: 100, readCacheTokens: 900, writtenCacheTokens: 0, outputTokens: 10 };
-const progress = (event: ProgressEvent): RunEntry => ({ version: 1, type: 'progress', event });
+const progress = (event: ProgressEvent): RunEntry => ({ version: 2, type: 'progress', event });
 const step = (agent?: 'planner' | 'executor'): ProgressEvent => ({
 	type: 'step',
 	step: 1,
@@ -75,7 +84,7 @@ describe('metricsOf', () => {
 				progress(read('src/a.ts:201-400', 'executor')),
 				progress(read('src/a.ts:1-200', 'planner')),
 				progress({ type: 'workflowStage', stage: 'review', attempt: 1 }),
-				{ version: 1, type: 'end', outcome: 'cancelled', by: 'abort' },
+				{ version: 2, type: 'end', outcome: 'cancelled', by: 'abort' },
 			],
 			{ planner: 'opus', 'planner/explorer': 'haiku' },
 		);
@@ -90,6 +99,12 @@ describe('metricsOf', () => {
 		expect(metrics.stages).toEqual({ review: 1 });
 		expect(metrics.outcome).toBe('cancelled');
 		expect(metrics.byModel).toEqual({ opus: tokens, haiku: tokens });
+		// Each agent's tools, and how far its prompt grew: 100 in and 900 from the cache.
+		expect(metrics.toolCallsByAgent).toEqual({
+			planner: { readFile: 2 },
+			executor: { readFile: 2 },
+		});
+		expect(metrics.byAgent.planner?.largestPrompt).toBe(1000);
 	});
 
 	it('counts a call that sent subagents off, as explore does, once', () => {
@@ -452,6 +467,74 @@ describe('rolesFromArguments', () => {
 	});
 });
 
+describe('withEffortPolicies', () => {
+	const workflow = { profile: 'default', path: 'workflow' } as const;
+
+	it('gives every role that runs the policy, then the role that is named its own', () => {
+		const roles = withEffortPolicies(
+			['very_complex:xhigh,simple:medium,trivial:medium', 'reviewer=trivial:low,simple:low'],
+			workflow,
+		);
+
+		// The profile's own providers, models and efforts stay.
+		const own = rolesOf(workflow);
+		const shared = { trivial: 'medium', simple: 'medium', very_complex: 'xhigh' };
+		expect(roles).toEqual({
+			planner: { ...own.planner, effortByComplexity: shared },
+			executor: { ...own.executor, effortByComplexity: shared },
+			reviewer: { ...own.reviewer, effortByComplexity: { trivial: 'low', simple: 'low' } },
+		});
+	});
+
+	it('checks a role only against the policy it ends up with', () => {
+		// The executor's own effort, xhigh, is above the high the shared policy has for complex.
+		expect(() => withEffortPolicies(['complex:high'], workflow)).toThrow(/for the executor/u);
+		const roles = withEffortPolicies(['complex:high', 'executor=complex:xhigh'], workflow);
+		expect(roles?.planner?.effortByComplexity).toEqual({ complex: 'high' });
+		expect(roles?.executor?.effortByComplexity).toEqual({ complex: 'xhigh' });
+	});
+
+	it('keeps the roles as given without a policy, and only the agent runs on its path', () => {
+		const chosen = rolesFromArguments('openai:gpt-6-luna:high');
+		expect(withEffortPolicies([], workflow)).toBeUndefined();
+		expect(withEffortPolicies([], { ...workflow, ...(chosen ? { roles: chosen } : {}) })).toBe(
+			chosen,
+		);
+		const agent = withEffortPolicies(['trivial:low'], { profile: 'default', path: 'agent' });
+		expect(agent?.executor?.effortByComplexity).toEqual({ trivial: 'low' });
+		expect(agent?.planner).toEqual(rolesOf(workflow).planner);
+	});
+
+	it('records the same policy the same way, whatever its order', () => {
+		expect(JSON.stringify(withEffortPolicies(['trivial:low,very_complex:max'], workflow))).toBe(
+			JSON.stringify(withEffortPolicies(['very_complex:max,trivial:low'], workflow)),
+		);
+	});
+
+	it.each([
+		['no effort', 'simple', /"simple" is not complexity:effort/u],
+		['a complexity that does not exist', 'hard:max', /"hard" is not a complexity/u],
+		['one complexity twice', 'simple:low,simple:high', /gives simple twice/u],
+		['a role that does not exist', 'critic=simple:low', /names no role that runs/u],
+		['two equals signs', 'reviewer=simple=low', /is not complexity:effort/u],
+		['an effort its provider does not have', 'reviewer=simple:none', /not a reasoning effort/u],
+		['an effort that falls', 'simple:xhigh,complex:low', /for the planner: .*lowers the effort/u],
+		[
+			'a simple effort below that of trivial, left out',
+			'simple:low',
+			/for trivial to "low" for simple/u,
+		],
+	])('refuses %s', (_, given, message) => {
+		expect(() => withEffortPolicies([given], workflow)).toThrow(message);
+	});
+
+	it('refuses a role the agent path never runs', () => {
+		expect(() =>
+			withEffortPolicies(['reviewer=simple:low'], { profile: 'default', path: 'agent' }),
+		).toThrow(/names no role that runs: executor/u);
+	});
+});
+
 describe('cacheLifetimesFromArguments', () => {
 	it("keeps every role on Anthropic for the lifetime given alone, then each role's on its own", () => {
 		// The default mix: OpenAI plans and executes, Anthropic reviews.
@@ -609,6 +692,142 @@ describe("the router's cases", () => {
 	});
 });
 
+describe("the router's scoring", () => {
+	const { catalogs, cases } = loadRouterCases();
+	const catalog = catalogs.coding ?? [];
+	const caseOf = (id: string) => {
+		const found = cases.find(each => each.id === id);
+		if (!found) throw new Error(`no case ${id}`);
+		return found;
+	};
+	const continuing = (earlier: number[]) => ({
+		earlier,
+		fresh: Math.max(0, 1 - earlier.reduce((a, b) => a + b, 0)),
+	});
+	const always = (routes: Record<string, number>, continues?: number[]): RouteDecider => ({
+		judge: ({ earlier }) =>
+			Promise.resolve({
+				routes,
+				...(continues && earlier.length > 0
+					? { continues: continuing(continues.slice(0, earlier.length)) }
+					: {}),
+			}),
+	});
+	const signal = new AbortController().signal;
+
+	it('pairs each user message with the answers after it', () => {
+		expect(
+			exchangesOf([
+				{ from: 'user', text: 'a' },
+				{ from: 'assistant', text: 'b' },
+				{ from: 'assistant', text: 'c' },
+				{ from: 'user', text: 'd' },
+			]),
+		).toEqual([
+			{ request: 'a', answer: 'b\nc' },
+			{ request: 'd', answer: '' },
+		]);
+	});
+
+	it('takes a route it accepts as right, and another as a miss', async () => {
+		const toFix = always({ explain: 0.1, fix: 0.8, 'code-workflow': 0.05, review: 0, none: 0.05 });
+
+		expect(await scoreRouterCase(caseOf('fix-failing-test'), catalog, toFix, signal)).toMatchObject(
+			{
+				correct: true,
+				choice: { decision: 'route', route: 'fix' },
+			},
+		);
+		expect(
+			await scoreRouterCase(caseOf('explain-failing-test'), catalog, toFix, signal),
+		).toMatchObject({ correct: false });
+	});
+
+	it('takes not_applicable as right only when no route fits', async () => {
+		const none = always({ explain: 0.1, fix: 0.1, 'code-workflow': 0, review: 0, none: 0.8 });
+
+		expect(await scoreRouterCase(caseOf('flight'), catalog, none, signal)).toMatchObject({
+			correct: true,
+		});
+	});
+
+	it('sends the interview to its workflow when the catalog has it, and to none when it does not', async () => {
+		const mixed = catalogs['coding-and-interviews'] ?? [];
+		const judge: RouteDecider = {
+			judge: ({ routes }) => {
+				const names = routes.map(({ name }) => name);
+				const winner = names.includes('interview-analysis') ? 'interview-analysis' : 'none';
+				const scores = [...names, 'none'].map((name): [string, number] => [
+					name,
+					name === winner ? 1 : 0,
+				]);
+				return Promise.resolve({ routes: Object.fromEntries<number>(scores) });
+			},
+		};
+
+		expect(
+			await scoreRouterCase(caseOf('interview-with-capability'), mixed, judge, signal),
+		).toMatchObject({ correct: true, choice: { route: 'interview-analysis' } });
+		expect(
+			await scoreRouterCase(caseOf('interview-without-capability'), catalog, judge, signal),
+		).toMatchObject({ correct: true, choice: { decision: 'not_applicable' } });
+	});
+
+	it('takes a question with one option per job as right, and going on without asking as a miss', async () => {
+		const routes = { explain: 0, fix: 0.9, 'code-workflow': 0.1, review: 0, none: 0 };
+		const each = caseOf('continue-two-jobs');
+
+		const asked = await scoreRouterCase(each, catalog, always(routes, [0.45, 0.4]), signal);
+		const clear = await scoreRouterCase(each, catalog, always(routes, [0.9, 0.05]), signal);
+
+		expect(asked).toMatchObject({ correct: true, asked: { options: [{}, {}] } });
+		expect(asked.judgements[0]?.continues?.earlier).toEqual([0.45, 0.4]);
+		expect(clear).toMatchObject({ correct: false, choice: { asked: false } });
+	});
+
+	it('takes a question before not_applicable as a miss', async () => {
+		const each = caseOf('hinted-job-readme');
+		const toNone = { explain: 0, fix: 0, 'code-workflow': 0, review: 0, none: 1 };
+
+		const clear = await scoreRouterCase(each, catalog, always(toNone, [0.02, 0.97]), signal);
+		const asked = await scoreRouterCase(each, catalog, always(toNone, [0.45, 0.4]), signal);
+
+		expect(clear).toMatchObject({ correct: true, choice: { decision: 'not_applicable' } });
+		expect(asked).toMatchObject({
+			correct: false,
+			asked: { options: [{}, {}] },
+			choice: { decision: 'not_applicable', reason: 'no_route' },
+		});
+	});
+
+	it('judges the outcome by the chosen job, whichever order the options come in', async () => {
+		const each = caseOf('continue-two-jobs');
+		const toWorkflow = { explain: 0, fix: 0, 'code-workflow': 1, review: 0, none: 0 };
+		const toNone = { explain: 0, fix: 0, 'code-workflow': 0, review: 0, none: 1 };
+		// The first option is the likeliest request: [parser, README] puts the parser first.
+		const answered = (earlier: number[], after: Record<string, number>): RouteDecider => {
+			let calls = 0;
+			return {
+				judge: question => {
+					calls += 1;
+					return Promise.resolve(
+						calls === 1
+							? { routes: toWorkflow, continues: continuing(earlier) }
+							: { routes: after, continues: continuing(question.earlier.map(() => 1)) },
+					);
+				},
+			};
+		};
+		const score = (earlier: number[], after: Record<string, number>) =>
+			scoreRouterCase(each, catalog, answered(earlier, after), signal);
+
+		expect(await score([0.35, 0.55], toWorkflow)).toMatchObject({ correct: false, job: 1 });
+		expect(await score([0.35, 0.55], toNone)).toMatchObject({ correct: true, job: 1 });
+		expect(await score([0.55, 0.35], toWorkflow)).toMatchObject({ correct: true, job: 0 });
+		expect(await score([0.55, 0.35], toNone)).toMatchObject({ correct: false, job: 0 });
+	});
+});
+
 describe('testFiles', () => {
 	it("finds the agents' test and spec files, and leaves the hidden tests out", () => {
 		const workspace = mkdtempSync(join(tmpdir(), 'eval-tests-'));
@@ -639,7 +858,7 @@ describe('testFiles', () => {
 describe('a run whose usage went unreported at its end', () => {
 	it('has no cost, and cannot make a task cheaper', () => {
 		const failed: RunEntry = {
-			version: 1,
+			version: 2,
 			type: 'end',
 			outcome: 'failed',
 			failure: {
@@ -678,7 +897,7 @@ describe('a run whose usage went unreported at its end', () => {
 
 	it('has no cost when a completed run says a call reported no usage', () => {
 		const completed: RunEntry = {
-			version: 1,
+			version: 2,
 			type: 'end',
 			outcome: 'completed',
 			response: { response: 'done', duration: 1 },
@@ -733,16 +952,18 @@ describe('sideOf', () => {
 				measurement('night', { bugfix: [run(1)] }),
 				measurement('other', {}, { commit: 'b' }),
 				measurement('anthropic', {}, { profile: 'anthropic' }),
+				measurement('changing', {}, { efforts: ['low', 'high', 'low'] }),
 				measurement('hour', {}, { cacheLifetimes: { reviewer: '1h' } }),
 				measurement('dirty', {}, { dirty: true }),
 			],
 			(first, second) => first === second,
 		);
 
-		expect(side.problems).toHaveLength(4);
-		expect(side.problems.join('\n')).toMatch(/hour ran other roles, cache lifetimes/u);
+		expect(side.problems).toHaveLength(5);
+		expect(side.problems.join('\n')).toMatch(/hour ran other roles, efforts, cache lifetimes/u);
 		expect(side.problems.join('\n')).toMatch(/other ran another harness/u);
 		expect(side.problems.join('\n')).toMatch(/anthropic ran other roles/u);
+		expect(side.problems.join('\n')).toMatch(/changing ran other roles, efforts/u);
 		expect(side.problems.join('\n')).toMatch(/dirty ran with uncommitted changes/u);
 	});
 });

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isLLMReasoningEffortOf } from '../src/index.ts';
 import { judgeProblems, type JudgeName, judges } from './lib/judge.ts';
 import { problemsWith, providersOf } from './lib/preflight.ts';
 import {
@@ -10,11 +11,13 @@ import {
 	type Profile,
 	profiles,
 	rolesFromArguments,
+	rolesOf,
 	runFolder,
 	runPlan,
 	runReview,
 	runTask,
 	type RunSettings,
+	withEffortPolicies,
 } from './lib/runners.ts';
 import { acceptanceOf, describeAcceptance } from './lib/compare.ts';
 import { type EvalResult, failuresOf, type RunSummary, summaryOf } from './lib/summary.ts';
@@ -24,13 +27,22 @@ import { removeWorkspace } from './lib/workspace.ts';
 const usage = `pnpm run evals -- [--task <name>]... [--runs 3] [--profile default|anthropic|openai]
                   [--path workflow|agent] [--model provider:model:effort]
                   [--role role=provider:model:effort]... [--judges opus-sdk,astra-sdk|opus-llm,astra-llm|none]
-                  [--pause-minutes <n>] [--cache-lifetime [role=]5m|1h]...
+                  [--pause-minutes <n>] [--efforts <effort>,<effort>,...]
+                  [--effort-policy [role=]<complexity>:<effort>,...]...
+                  [--cache-lifetime [role=]5m|1h]...
                   [--keep-workspaces] [--skip-preflight]
 
 Runs each task --runs times against the harness in this checkout, and writes every result to
 evals/results/<time>-<profile>-<path>/. --path agent carries a whole task out with one agent on
 the executor's model instead of the workflow, and skips the plan and review tasks. --model puts
 every role, and that agent, on one model; --role puts one role on its own, after --model.
+--efforts, with --path agent, gives that agent one effort for each of a task's prompts, and builds
+it again from its saved conversation before each prompt after the first: what changing the effort
+mid-conversation costs through the cache, against the same efforts all alike.
+--effort-policy gives every role, or role= that one, an effort for tasks of each complexity, such as
+trivial:low,simple:medium,complex:high,very_complex:xhigh; a complexity left out keeps
+the role's effort, and the efforts must not fall as the complexity rises. How
+hard each prompt is, trivial, simple, complex or very_complex, is in its task.
 --cache-lifetime 1h keeps the cache of every role on Anthropic for an hour, and role=1h that
 role's, priced at the hour-long write; the others keep five minutes.
 Before it starts, it lists each provider's models, which costs nothing, to check that the keys
@@ -53,6 +65,8 @@ const { values } = parseArgs({
 		role: { type: 'string', multiple: true },
 		judges: { type: 'string', default: 'opus-sdk,astra-sdk' },
 		'pause-minutes': { type: 'string' },
+		efforts: { type: 'string' },
+		'effort-policy': { type: 'string', multiple: true },
 		'cache-lifetime': { type: 'string', multiple: true },
 		'keep-workspaces': { type: 'boolean', default: false },
 		'skip-preflight': { type: 'boolean', default: false },
@@ -86,6 +100,11 @@ const path = paths.find(each => each === values.path) ?? fail(`Unknown path ${va
 let roles: ReturnType<typeof rolesFromArguments>;
 try {
 	roles = rolesFromArguments(values.model, values.role);
+	roles = withEffortPolicies(values['effort-policy'] ?? [], {
+		profile,
+		path,
+		...(roles ? { roles } : {}),
+	});
 } catch (error) {
 	fail(error instanceof Error ? error.message : String(error));
 }
@@ -106,6 +125,29 @@ const chosenTasks = (values.task ?? taskNames()).map(name =>
 const tasks = path === 'agent' ? chosenTasks.filter(task => task.kind === 'task') : chosenTasks;
 for (const task of chosenTasks.filter(each => !tasks.includes(each))) {
 	process.stdout.write(`Skipping ${task.name}: --path agent runs whole tasks only\n`);
+}
+const givenEfforts = values.efforts?.split(',');
+let efforts: RunSettings['efforts'];
+if (givenEfforts !== undefined) {
+	if (path !== 'agent') fail('--efforts needs --path agent');
+	if (values['effort-policy']) {
+		fail('--efforts gives each prompt its effort, and --effort-policy its complexity: give one');
+	}
+	// Checked now: the agent is built again for each prompt, so a wrong one would fail only after
+	// the prompts before it were paid for.
+	const { provider } = rolesOf({ profile, ...(roles ? { roles } : {}) }).executor;
+	efforts = givenEfforts.map(effort =>
+		isLLMReasoningEffortOf(provider, effort)
+			? effort
+			: fail(`--efforts: "${effort}" is not a reasoning effort of ${provider}`),
+	);
+	for (const task of tasks) {
+		if (task.prompts.length !== efforts.length) {
+			fail(
+				`--efforts gives ${String(efforts.length)} efforts, and ${task.name} has ${String(task.prompts.length)} prompts`,
+			);
+		}
+	}
 }
 
 // A refused key fails every run at once; better to learn it now than after the session's pauses.
@@ -134,6 +176,7 @@ writeFileSync(
 			profile,
 			path,
 			...(roles ? { roles } : {}),
+			...(efforts ? { efforts } : {}),
 			...(cacheLifetimes ? { cacheLifetimes } : {}),
 			runs,
 			judges: chosenJudges,
@@ -159,6 +202,7 @@ for (const task of tasks) {
 			folder,
 			judges: chosenJudges,
 			...(pauseMinutes === undefined ? {} : { pauseMinutes }),
+			...(efforts ? { efforts } : {}),
 			...(cacheLifetimes ? { cacheLifetimes } : {}),
 		};
 		const result: EvalResult =
