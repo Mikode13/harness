@@ -1717,7 +1717,9 @@ the host may receive untrusted prompts, or provide an approval workflow from the
 Everything the CLI prints reaches the terminal without the control sequences a model may
 have written, which could move the cursor, rewrite earlier lines or hide text: escape
 sequences, carriage returns and other control characters are removed. Only the colors and
-weights the CLI gives its own progress lines are kept.
+weights the CLI gives its own progress lines are kept. The call an
+approval question shows is the exception: there, each of those characters, and any other that is
+invisible or drawn over another, is written as its code, such as `\u202e`, so none of it is hidden.
 
 Real consumers (a future REST/WebSocket server, a chatbot UI) build agents
 through `createAgent` and `createOrchestrator` and bring their own I/O, and
