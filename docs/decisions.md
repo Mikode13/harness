@@ -3999,7 +3999,7 @@ estimate moved no route.
 tags: #mikode-harness #security #agent-sdk
 
 **Decision:** `createAgent('anthropic', { readOnly: { root } })` holds the agent to that folder. It
-works there with only `Read`, `Glob` and `Grep`, loads no settings file and no MCP server, is never
+works there with only `Read`, `Glob` and `Grep`, loads no settings file, no memory and no MCP server, is never
 granted a permission, and a hook refuses every call whose real path is outside of the folder.
 `openai` refuses the option. The engine narrates its reads, listings and searches, a completed read
 with its `file`, and its compactions.
@@ -4034,6 +4034,8 @@ outside, through a link or not, was refused, with `autoApprove` too.
   a path of `Glob` and `Grep` as the model wrote it, then reads it as another one, so a folder of that
   name in the checkout passed the check. Its own refusal still held. It takes the `pattern` of `Glob` as
   written, so that one is not refused. Checked on 2026-12-27.
+- Claude Code's automatic memory of the folder reached the agent with no settings file loaded, so it is
+  turned off by name. Checked on 2026-12-27.
 - A link after the first wildcard or brace of a `Glob` pattern is not checked. Claude Code 2.1.346
   follows no link while it searches, checked with its permissions bypassed too.
 - When Claude Code keeps a large result in a file of its own, outside of the folder, the agent

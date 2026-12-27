@@ -628,7 +628,7 @@ the factories default it to a stderr logger, and nothing in `src/` writes to std
 belongs to the consumer.
 
 A read-only Claude agent given a `root` (`readRoot.ts` in the Claude engine) works in that folder with
-no settings file and no MCP server, and a hook of the SDK refuses each call whose real path is
+no settings file, no memory and no MCP server, and a hook of the SDK refuses each call whose real path is
 outside of it.
 
 Conversation continuity is each agent's own responsibility and is not modelled at the `Agent`

@@ -1,5 +1,4 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { resolve } from 'node:path';
 import type {
 	NonNullableUsage,
 	EffortLevel,
@@ -36,7 +35,7 @@ import { complexityOf, ConversationEffort } from '#src/agent/domain/complexity';
 import { OneRunAtATime } from '#src/agent/domain/oneRunAtATime';
 import { newSession, sessionOf } from '#src/agent/domain/session';
 import { isOneOf } from '#src/shared/domain/isOneOf';
-import { heldTo, readRoot } from './readRoot.ts';
+import { fileRead, heldTo, readRoot } from './readRoot.ts';
 import { claudeModelIds } from '#src/llm/infrastructure/claudeModelIds';
 import { unrecoverableClaudeStatuses } from '#src/llm/infrastructure/claudeRejectedStatuses';
 
@@ -191,7 +190,7 @@ function readingTool(
 		name,
 		...(summary ? { summary } : {}),
 		status: result.is_error ? 'error' : 'completed',
-		...(name === 'Read' && path && !result.is_error ? { file: resolve(cwd, path) } : {}),
+		...(name === 'Read' && path && !result.is_error ? { file: fileRead(cwd, path) } : {}),
 	};
 }
 

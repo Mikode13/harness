@@ -1,7 +1,8 @@
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import { realpathSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { InvalidAgentConfigError } from '#src/shared/domain/errors';
 
 /**
@@ -14,7 +15,9 @@ export function readRoot(root: unknown): string {
 		throw new InvalidAgentConfigError('`readOnly.root` must be the path of a folder');
 	}
 	try {
-		const real = realpathSync(root);
+		// Native, as the hook's: the other keeps the letter case it is given, which on a disk that
+		// ignores the case would put every file outside of the root.
+		const real = realpathSync.native(root);
 		if (statSync(real).isDirectory()) return real;
 	} catch (error) {
 		throw new InvalidAgentConfigError(`Could not reach the folder "${root}" to read`, {
@@ -26,7 +29,8 @@ export function readRoot(root: unknown): string {
 
 /**
  * What holds Claude Code to `root`, a folder someone else may have written. It loads no settings
- * file, so neither the folder's hooks, MCP servers, skills and `CLAUDE.md` nor the user's own apply.
+ * file, so neither the folder's hooks, MCP servers, skills and `CLAUDE.md` nor the user's own apply,
+ * and none of the memory Claude Code keeps of the folder, which no settings file turns on.
  * It works in the folder and is never granted a permission, so it refuses to read outside of it by
  * itself. The hook checks every call again, so the limit does not rest on what Claude Code allows by
  * default; `block` refuses a call the hook could not check.
@@ -35,10 +39,19 @@ export function heldTo(root: string): Options {
 	return {
 		cwd: root,
 		settingSources: [],
+		settings: { autoMemoryEnabled: false },
 		strictMcpConfig: true,
 		permissionMode: 'dontAsk',
 		hooks: { PreToolUse: [{ hooks: [insideOnly(root)], onFailure: 'block' }] },
 	};
+}
+
+/** The file a `Read` reads, given its path as the model wrote it, which Claude Code also reports. */
+export function fileRead(cwd: string, path: string): string {
+	const trimmed = path.trim();
+	return trimmed === '~' || trimmed.startsWith('~/')
+		? join(homedir(), trimmed.slice(1))
+		: resolve(cwd, trimmed);
 }
 
 function insideOnly(root: string): HookCallback {

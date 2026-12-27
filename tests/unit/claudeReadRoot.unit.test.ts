@@ -1,9 +1,13 @@
 import type { HookInput, HookJSONOutput, Options } from '@anthropic-ai/claude-agent-sdk';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { heldTo, readRoot } from '../../src/engines/claude/infrastructure/model/readRoot.ts';
+import {
+	fileRead,
+	heldTo,
+	readRoot,
+} from '../../src/engines/claude/infrastructure/model/readRoot.ts';
 import { InvalidAgentConfigError } from '../../src/shared/domain/errors.ts';
 
 let base: string;
@@ -49,10 +53,11 @@ async function refusal(tool: string, input: unknown): Promise<string | undefined
 }
 
 describe('a Claude agent held to a folder', () => {
-	it('works in it, loads no settings and no server, and is never granted a permission', () => {
+	it('works in it, loads no settings, memory or server, and is never granted a permission', () => {
 		expect(options).toMatchObject({
 			cwd: root,
 			settingSources: [],
+			settings: { autoMemoryEnabled: false },
 			strictMcpConfig: true,
 			permissionMode: 'dontAsk',
 			hooks: { PreToolUse: [{ onFailure: 'block' }] },
@@ -124,6 +129,13 @@ describe('a Claude agent held to a folder', () => {
 		await expect(refusal(tool, input)).resolves.toBeTypeOf('string');
 	});
 
+	it.runIf(process.platform === 'darwin')(
+		'takes a root written in another letter case as the disk names it',
+		() => {
+			expect(readRoot(root.toUpperCase())).toBe(root);
+		},
+	);
+
 	it('takes a root given through a link as the folder it leads to', () => {
 		expect(readRoot(join(base, 'linked-root'))).toBe(root);
 	});
@@ -135,5 +147,18 @@ describe('a Claude agent held to a folder', () => {
 		['no path', () => undefined],
 	])('refuses %s as its root', (_case, path) => {
 		expect(() => readRoot(path())).toThrow(InvalidAgentConfigError);
+	});
+});
+
+describe('the file a Read reads', () => {
+	it.each([
+		['src/a.ts', '/repo/src/a.ts'],
+		['/etc/hosts', '/etc/hosts'],
+		[' src/a.ts', '/repo/src/a.ts'],
+		['~/notes.md', join(homedir(), 'notes.md')],
+		['~', homedir()],
+		['~draft.md', '/repo/~draft.md'],
+	])('is, for %j, %s', (path, file) => {
+		expect(fileRead('/repo', path)).toBe(file);
 	});
 });

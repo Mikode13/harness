@@ -213,7 +213,7 @@ const reviewer = createAgent('anthropic', { readOnly: { root: '/work/checkout' }
 ```
 
 The agent works in that folder and is refused anything whose real path, every link resolved, is
-outside of it. No settings, hooks, MCP servers, skills or `CLAUDE.md` apply, the folder's or the
+outside of it. No settings, hooks, MCP servers, skills, `CLAUDE.md` or memory apply, the folder's or the
 user's. Everything in the folder can be read, `.git` included, so leave no credentials there. A
 root that is not a folder is refused, and so is one for `openai`, whose sandbox lets a command read
 anywhere.

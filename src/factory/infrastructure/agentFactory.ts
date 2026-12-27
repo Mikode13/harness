@@ -88,7 +88,7 @@ export interface CreateAgentOptions {
 	 *
 	 * `{ root }` also holds a Claude agent to that folder, for one someone else wrote, such as a
 	 * pull request's checkout. The agent works there and is refused anything whose real path is
-	 * outside, and no settings, hooks, MCP servers, skills or `CLAUDE.md` apply, the folder's or the
+	 * outside, and no settings, hooks, MCP servers, skills, `CLAUDE.md` or memory apply, the folder's or the
 	 * user's. Everything in it can be read, `.git` included, so leave no credentials there. Refused
 	 * on OpenAI, where a command may read anywhere.
 	 */

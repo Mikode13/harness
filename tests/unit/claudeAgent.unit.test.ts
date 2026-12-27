@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -238,11 +240,13 @@ describe('ClaudeAgent', () => {
 			stream([
 				assistant([
 					toolUse('read', 'Read', { file_path: '/repo/src/a.ts', offset: 10 }),
+					toolUse('home', 'Read', { file_path: '~/notes.md' }),
 					toolUse('refused', 'Read', { file_path: '/etc/passwd' }),
 					toolUse('list', 'Glob', { pattern: '**/*.ts' }),
 					toolUse('search', 'Grep', { pattern: 'retry', path: 'src' }),
 				]),
 				toolResult('read'),
+				toolResult('home'),
 				toolResult('refused', undefined, true),
 				toolResult('list'),
 				toolResult('search'),
@@ -264,6 +268,14 @@ describe('ClaudeAgent', () => {
 				summary: '/repo/src/a.ts',
 				status: 'completed',
 				file: '/repo/src/a.ts',
+			},
+			{
+				type: 'tool',
+				id: 'home',
+				name: 'Read',
+				summary: '~/notes.md',
+				status: 'completed',
+				file: join(homedir(), 'notes.md'),
 			},
 			{ type: 'tool', id: 'refused', name: 'Read', summary: '/etc/passwd', status: 'error' },
 			{ type: 'tool', id: 'list', name: 'Glob', summary: '**/*.ts', status: 'completed' },
