@@ -263,15 +263,16 @@ export type ProgressEvent =
 			agent?: ProgressAgent;
 	  }
 	/**
-	 * The context an agent on the model APIs, or on the Claude Agent SDK, sends was compacted: summarized from some point back,
-	 * while its conversation keeps every part. `by` is who compacted it, the model's provider or
-	 * the harness. `reason` is `threshold` when the context passed the agent's `compactAt`, and
+	 * The context an agent on the model APIs, or on the Claude Agent SDK, sends was compacted:
+	 * summarized from some point back, while its conversation keeps every part. `by` is who
+	 * compacted it, the model's provider or the harness. `reason` is `threshold` when the context passed the agent's `compactAt`, and
 	 * `maxContext` when it no longer fit the model, which compacts it even with compaction off.
 	 * `contextTokens` is how many tokens of context were compacted, when known. The provider's
 	 * compaction follows the `step` event of the call that compacted, whose tokens include the
 	 * compaction's. Claude Code, which compacts by itself on the Agent SDK, counts as the provider,
-	 * and its engine has no `step`. The harness's is narrated once its summary is written, before the next call's
-	 * `step`: the summary call has no `step` of its own, and its tokens are only in the run's.
+	 * and its engine has no `step`. The harness's is narrated once its summary is written, before
+	 * the next call's `step`: the summary call has no `step` of its own, and its tokens are only in
+	 * the run's.
 	 */
 	| {
 			type: 'compaction';
