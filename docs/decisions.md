@@ -4032,7 +4032,8 @@ outside, through a link or not, was refused, with `autoApprove` too.
   `tool` events have only an end, with no `in_progress`.
 - The hook refuses a path that starts with `~` or has spaces around it. Claude Code gives the hook such
   a path of `Glob` and `Grep` as the model wrote it, then reads it as another one, so a folder of that
-  name in the checkout passed the check. Its own refusal still held. Checked on 2026-12-27.
+  name in the checkout passed the check. Its own refusal still held. It takes the `pattern` of `Glob` as
+  written, so that one is not refused. Checked on 2026-12-27.
 - A link after the first wildcard or brace of a `Glob` pattern is not checked. Claude Code 2.1.346
   follows no link while it searches, checked with its permissions bypassed too.
 - When Claude Code keeps a large result in a file of its own, outside of the folder, the agent
