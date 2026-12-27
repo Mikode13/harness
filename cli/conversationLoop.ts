@@ -1,4 +1,12 @@
-import type { Agent, Approver, Asker, Callback, CommitReport, Tokens } from '../src/index.ts';
+import type {
+	Agent,
+	AgentResponse,
+	Approver,
+	Asker,
+	Callback,
+	CommitReport,
+	Tokens,
+} from '../src/index.ts';
 import {
 	RecoverableCommittedRunError,
 	RecoverableError,
@@ -43,39 +51,34 @@ export class ConversationLoop {
 		this.ask = ask;
 	}
 
-	async start(): Promise<void> {
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- deliberate infinite loop, exited via `break` on an idle interrupt or an unrecoverable error
+	/** Asks for prompts until the user leaves, or a failure no later turn can recover from. */
+	async start(): Promise<'closed' | 'failed'> {
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- deliberate infinite loop, exited on an idle interrupt or an unrecoverable error
 		while (true) {
 			let prompt: string;
 			try {
 				this.abortController = new AbortController();
 				prompt = await this.promptEmitter.emit('> ', this.abortController.signal);
 			} catch (e) {
-				if (isAbortError(e)) break;
+				if (isAbortError(e)) return 'closed';
 				this.output.printError(e);
 				continue;
 			}
+			if (prompt.trim() === '') continue;
 
 			if (this.commands?.handles(prompt)) {
 				try {
 					// Under the prompt's signal: a command waits on the user, as the prompt did.
 					await this.commands.run(prompt, this.abortController.signal);
 				} catch (e) {
-					if (isAbortError(e)) break;
+					if (isAbortError(e)) return 'closed';
 					this.output.printError(e);
 				}
 				continue;
 			}
 
-			this.callback({ type: 'turnStarted' });
 			try {
-				this.abortController = new AbortController();
-				const agentResponse = await this.agent.run(prompt, {
-					signal: this.abortController.signal,
-					onProgress: this.callback,
-					approve: this.approve,
-					ask: this.ask,
-				});
+				const agentResponse = await this.runTurn(prompt);
 
 				if (agentResponse.runId) this.output.print(`run: ${agentResponse.runId}`);
 				for (const line of commitLines(agentResponse.commits)) this.output.print(line);
@@ -101,15 +104,25 @@ export class ConversationLoop {
 					for (const line of commitLines(e.commits)) this.output.print(line);
 				}
 
-				if (e instanceof UnrecoverableError) {
-					this.output.printError(e);
-					break;
-				}
-
 				this.output.printError(e);
-			} finally {
-				this.callback({ type: 'turnEnded' });
+				if (e instanceof UnrecoverableError) return 'failed';
 			}
+		}
+	}
+
+	/** Ends the turn before its outcome is printed, so the spinner is off the line it goes on. */
+	private async runTurn(prompt: string): Promise<AgentResponse> {
+		this.callback({ type: 'turnStarted' });
+		try {
+			this.abortController = new AbortController();
+			return await this.agent.run(prompt, {
+				signal: this.abortController.signal,
+				onProgress: this.callback,
+				approve: this.approve,
+				ask: this.ask,
+			});
+		} finally {
+			this.callback({ type: 'turnEnded' });
 		}
 	}
 

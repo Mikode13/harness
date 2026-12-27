@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../../../src/index.ts';
 import { PassThrough } from 'node:stream';
 import { PromptEmitter } from '../../adapters/promptEmitter.ts';
+import { withoutControlSequences } from '../../terminalText.ts';
 import { approvalKey, createTerminalApprover } from '../../terminalApprover.ts';
 
 const signal = new AbortController().signal;
@@ -61,6 +62,20 @@ describe('createTerminalApprover', () => {
 			'The agent wants to run "delete", which is destructive:',
 		);
 		expect(printed.print).toHaveBeenCalledWith(JSON.stringify({ path: 'a.txt' }, null, 2));
+	});
+
+	it('shows as codes the characters that would hide part of the call', async () => {
+		const printed = output();
+		const content = 'safe\u009dhidden\u009c \u202etxet \u001b[2J end';
+
+		await createTerminalApprover(answering('y'), printed)(
+			{ ...request, input: { content } },
+			signal,
+		);
+
+		const shown = String(printed.print.mock.calls[1]?.[0]);
+		expect(shown).toContain('safe\\u009dhidden\\u009c \\u202etxet \\u001b[2J end');
+		expect(withoutControlSequences(shown)).toBe(shown);
 	});
 
 	it.each([
@@ -126,6 +141,23 @@ describe('a configured command', () => {
 		expect(printed.print.mock.calls).toEqual([
 			['The agent wants to run a configured command, in /repo:'],
 			['pnpm vitest -t "adds numbers" -- src/a.ts'],
+		]);
+	});
+
+	it('shows as codes what would hide part of an argument or of the folder', async () => {
+		const printed = output();
+
+		await createTerminalApprover(answering('y'), printed)(
+			{
+				...command,
+				command: { executable: 'rm', args: ['a\u009dhidden'], cwd: '/repo\u009dhidden' },
+			},
+			signal,
+		);
+
+		expect(printed.print.mock.calls).toEqual([
+			['The agent wants to run a configured command, in "/repo\\u009dhidden":'],
+			['rm "a\\u009dhidden"'],
 		]);
 	});
 
