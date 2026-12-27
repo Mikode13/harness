@@ -15,11 +15,16 @@ beforeAll(async () => {
 	root = join(base, 'repo');
 	await mkdir(join(root, 'src'), { recursive: true });
 	await mkdir(join(base, 'repo-other'));
+	// Folders that make a path Claude Code reads in its own way look like one inside.
+	await mkdir(join(root, '~/notes'), { recursive: true });
+	await mkdir(join(root, `\u0020${base}/repo-other`), { recursive: true });
+	await mkdir(join(root, 'outside '));
 	await writeFile(join(root, 'src/a.ts'), 'a');
 	await writeFile(join(base, 'repo-other/secret.txt'), 'secret');
 	await symlink('src/a.ts', join(root, 'inside.ts'));
 	await symlink('../repo-other/secret.txt', join(root, 'outside.txt'));
 	await symlink('../repo-other', join(root, 'outside'));
+	await symlink('../../repo-other', join(root, 'src/deep'));
 	await symlink(root, join(base, 'linked-root'));
 	options = heldTo(readRoot(root));
 });
@@ -61,6 +66,8 @@ describe('a Claude agent held to a folder', () => {
 		['Grep', () => ({ pattern: '../secret' })],
 		['Grep', () => ({ pattern: 'a', path: join(root, 'src') })],
 		['Glob', () => ({ pattern: '**/*.ts' })],
+		['Glob', () => ({ pattern: 'src/*.ts' })],
+		['Glob', () => ({ pattern: 'a.ts', path: join(root, 'src') })],
 		['Glob', () => ({ pattern: join(root, 'src/*.ts') })],
 		['Glob', () => ({ pattern: join(root, '**/*.{ts,tsx}'), path: root })],
 	])('lets %s reach what is inside: case %#', async (tool, input) => {
@@ -77,8 +84,21 @@ describe('a Claude agent held to a folder', () => {
 		['Glob', () => ({ pattern: '*', path: base })],
 		['Glob', () => ({ pattern: join(base, 'repo-other/*') })],
 		['Glob', () => ({ pattern: join(root, 'outside/*') })],
+		['Glob', () => ({ pattern: 'outside/*' })],
+		['Glob', () => ({ pattern: './outside/**/*.txt' })],
+		['Glob', () => ({ pattern: 'outside/*', path: root })],
+		['Glob', () => ({ pattern: 'deep/*', path: join(root, 'src') })],
 	])('refuses %s what is outside, through a link or not: case %#', async (tool, input) => {
 		await expect(refusal(tool, input())).resolves.toContain('the only folder this agent may read');
+	});
+
+	it.each([
+		['Grep', () => ({ pattern: 'a', path: '~/notes' })],
+		['Glob', () => ({ pattern: '*', path: '~' })],
+		['Grep', () => ({ pattern: 'a', path: `\u0020${base}/repo-other` })],
+		['Glob', () => ({ pattern: '*', path: join(root, 'outside ') })],
+	])('refuses %s a path Claude Code would read as another: case %#', async (tool, input) => {
+		await expect(refusal(tool, input())).resolves.toContain('may not start with "~"');
 	});
 
 	it.each(['../repo-other/*', 'src/../../repo-other/*', '{..,src}/*'])(

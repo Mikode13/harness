@@ -67,7 +67,7 @@ async function refusalOf(root: string, tool: string, input: unknown): Promise<st
 			return path === undefined ? undefined : outside(root, path);
 		case 'Glob': {
 			const refusal = path === undefined ? undefined : await outside(root, path);
-			return refusal ?? (await patternOutside(root, pattern));
+			return refusal ?? (await patternOutside(root, path, pattern));
 		}
 		default:
 			return `This agent only reads files, so it cannot use ${tool}`;
@@ -76,6 +76,11 @@ async function refusalOf(root: string, tool: string, input: unknown): Promise<st
 
 async function outside(root: string, path: unknown): Promise<string | undefined> {
 	if (typeof path !== 'string') return 'The path must be a text';
+	// Claude Code reads these as another path, after this check: `~` as the home folder, and spaces
+	// around the path as nothing. A folder with that very name would make the check pass.
+	if (path.startsWith('~') || path !== path.trim()) {
+		return `The path "${path}" may not start with "~" or have spaces around it`;
+	}
 	let real: string;
 	try {
 		real = await realpath(resolve(root, path));
@@ -88,14 +93,20 @@ async function outside(root: string, path: unknown): Promise<string | undefined>
 		: undefined;
 }
 
-/** A pattern names a folder of its own when it is absolute, and leaves its folder through `..`. */
-async function patternOutside(root: string, pattern: unknown): Promise<string | undefined> {
+/**
+ * A pattern leaves its folder through `..`, or by naming another one before the first part that
+ * matches more than one name: from the root of the disk, or through a link. A link met after that
+ * part is not checked: Claude Code follows none while it searches, whatever its permissions.
+ */
+async function patternOutside(
+	root: string,
+	path: unknown,
+	pattern: unknown,
+): Promise<string | undefined> {
 	if (typeof pattern !== 'string') return 'The pattern must be a text';
 	if (pattern.split(/[/\\{},]/u).includes('..')) {
 		return `The pattern "${pattern}" may not use "..": give the folder to search as \`path\``;
 	}
-	if (!isAbsolute(pattern)) return undefined;
-	// The folder before the first part that matches more than one name.
-	const fixed = pattern.split(/[*?[{]/u, 1)[0] ?? '';
-	return outside(root, dirname(`${fixed}_`));
+	const fixed = dirname(`${pattern.split(/[*?[{]/u, 1)[0] ?? ''}_`);
+	return outside(root, resolve(root, typeof path === 'string' ? path : '', fixed));
 }
