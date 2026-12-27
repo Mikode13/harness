@@ -547,14 +547,16 @@ Five contracts have rules of their own:
   know and ignore the rest, so a new type must never carry information a consumer needs to be
   correct. The result of a run travels in `AgentResponse`, and what a consumer needs in order
   with the narration in the run's record; progress is narration. Existing event
-  shapes remain valid because `agent` is optional on every event and `summary`, `exitCode` and
-  `error` are optional on `tool` events. Each orchestrator supplies
+  shapes remain valid because `agent` is optional on every event and `summary`, `exitCode`,
+  `error` and `file` are optional on `tool` events. Each orchestrator supplies
   `agent: 'planner' | 'executor' | 'reviewer' | 'committer'` for every event received from a role,
   `'committer'` only from `PhasedOrchestrator`, including
   retries and later rounds, and overwrites an inner value rather than trusting it. A
   `tool.summary` is owned by the tool and is only a short description of the model-supplied call;
   `tool.exitCode` narrates the exit code of a configured command that failed, and `tool.error`
-  what the model was told about a call that failed. None of them replaces the tool result, diff
+  what the model was told about a call that failed. The Claude engine emits a `tool` event for each
+  `Read`, `Glob` and `Grep` only when it ends, with no `in_progress` before it, and `tool.file` is
+  the path of a completed `Read`. None of them replaces the tool result, diff
   or `AgentResponse`. A workflow emits `workflowStage` before each answer it
   asks for and `workflowTransition` after each transition, and passes its agents' events on
   unchanged. Stages run one at a time, so the events between two workflow events are one stage's;
@@ -573,7 +575,8 @@ Five contracts have rules of their own:
   and, when known, how many tokens of context it compacted. The provider's follows the `step`
   of the call that compacted, whose tokens it includes; the harness's comes once its summary is
   written, before the next call's `step`, and the summary call has no `step` of its own: its
-  tokens are only in the run's total.
+  tokens are only in the run's total. A Claude agent on the Agent SDK emits it too, as the
+  provider's, when Claude Code compacts by itself, and that engine has no `step`.
 - **A run's record is complete and versioned.** `RunOptions.onRecord` receives `RunEntry`s:
   each progress event wrapped in a `progress` entry, `question` and `answer`, `approvalRequest`
   and `approvalDecision`, numbered together per run so each pair shares an `id`, and one `end`,
@@ -623,6 +626,10 @@ and `zod`, used by
 `defineTool`, by `readConversationSnapshot`, and by a consumer's own workflow validators. `ILogger` is the one outbound port:
 the factories default it to a stderr logger, and nothing in `src/` writes to stdout, which
 belongs to the consumer.
+
+A read-only Claude agent given a `root` (`readRoot.ts` in the Claude engine) works in that folder with
+no settings file, no memory and no MCP server, and a hook of the SDK refuses each call whose real path is
+outside of it.
 
 Conversation continuity is each agent's own responsibility and is not modelled at the `Agent`
 seam. `CodexAgent` keeps one SDK `Thread` across turns; `ClaudeAgent` captures a `session_id`
