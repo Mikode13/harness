@@ -40,6 +40,26 @@ function clean(text: string): string {
 	return text.replace(escapeSequence, '').replace(controlCharacter, '');
 }
 
+// Every character that leaves nothing to see, or changes how the ones around it look, by what Unicode
+// says of it rather than by a list that would miss some: controls, formats, private and unassigned
+// ones, spaces, those ignorable by default, the blank braille pattern, and the marks drawn over or
+// around the character before them, such as the stroke that makes `=` read as `≠`. The usual space and
+// the line feed stay, since they show as what they are, and so do the marks that belong to one script,
+// such as the vowels of Hindi, without which its text cannot be read.
+const hiddenCharacter =
+	/(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\p{Me}\u2800]|(?=\p{M})\p{Script=Inherited}/gu;
+
+/**
+ * `text` with each character a terminal would act on or not show written as its code, such as
+ * `\\u009d`. For what the user is about to approve, where removing one would hide what follows it.
+ */
+export function withVisibleControls(text: string): string {
+	return text.replace(hiddenCharacter, character => {
+		const code = character.codePointAt(0) ?? 0;
+		return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+	});
+}
+
 /** `value` with every string in it, however deep, cleaned by `withoutControlSequences`. */
 export function withoutControlSequencesIn<Value>(value: Value): Value {
 	return cleanValue(value) as Value;

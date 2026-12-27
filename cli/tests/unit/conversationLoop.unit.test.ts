@@ -91,6 +91,30 @@ describe('ConversationLoop', () => {
 		expect(eventTypes).toEqual(['turnStarted', 'turnEnded']);
 	});
 
+	it('ends the turn before printing its usage, so the spinner is off that line', async () => {
+		const promptEmitter = createPromptEmitter('hello', { error: abortError() });
+		const output = createOutput();
+		const callback = vi.fn();
+		const agent: Agent = { run: vi.fn().mockResolvedValue(response()) };
+
+		await new ConversationLoop(agent, callback, promptEmitter, output).start();
+
+		expect(callback).toHaveBeenLastCalledWith({ type: 'turnEnded' });
+		expect(callback.mock.invocationCallOrder.at(-1)).toBeLessThan(
+			output.print.mock.invocationCallOrder[0] ?? 0,
+		);
+	});
+
+	it('starts no turn for a blank line', async () => {
+		const promptEmitter = createPromptEmitter('', '  ', { error: abortError() });
+		const run = vi.fn();
+
+		await new ConversationLoop({ run }, vi.fn(), promptEmitter, createOutput()).start();
+
+		expect(run).not.toHaveBeenCalled();
+		expect(promptEmitter.emit).toHaveBeenCalledTimes(3);
+	});
+
 	it('still emits turnEnded when the agent run fails', async () => {
 		const promptEmitter = createPromptEmitter('hello', { error: abortError() });
 		const callback = vi.fn();
@@ -196,7 +220,7 @@ describe('ConversationLoop', () => {
 		const run = vi.fn();
 		const loop = new ConversationLoop({ run }, vi.fn(), promptEmitter, createOutput());
 
-		await loop.start();
+		await expect(loop.start()).resolves.toBe('closed');
 
 		expect(promptEmitter.emit).toHaveBeenCalledOnce();
 		expect(run).not.toHaveBeenCalled();
@@ -220,7 +244,7 @@ describe('ConversationLoop', () => {
 		const agent: Agent = { run: vi.fn().mockRejectedValue(failure) };
 		const loop = new ConversationLoop(agent, vi.fn(), promptEmitter, output);
 
-		await loop.start();
+		await expect(loop.start()).resolves.toBe('failed');
 
 		expect(output.printError).toHaveBeenCalledWith(failure);
 		expect(promptEmitter.emit).toHaveBeenCalledOnce();

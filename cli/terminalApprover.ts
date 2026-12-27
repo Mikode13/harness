@@ -1,6 +1,7 @@
 import type { ApprovalRequest, RememberableDecision } from '../src/index.ts';
 import type { IOutput } from './output.ts';
 import type { IPromptEmitter } from './promptEmitter.ts';
+import { withVisibleControls } from './terminalText.ts';
 
 /**
  * Asks the user in the terminal whether a destructive tool call may run, showing a configured
@@ -9,17 +10,20 @@ import type { IPromptEmitter } from './promptEmitter.ts';
  * command. A denial
  * asks for an optional reason, which the model receives. Without a person at a terminal, such as
  * with piped input, every call is denied: a line written beforehand for another question must
- * never approve one.
+ * never approve one. Nothing of the call is hidden: a character the terminal would act on or not
+ * show is printed as its code.
  */
 export function createTerminalApprover(promptEmitter: IPromptEmitter, output: IOutput) {
 	return async (request: ApprovalRequest, signal: AbortSignal): Promise<RememberableDecision> => {
 		const { command } = request;
 		if (command) {
-			output.print(`The agent wants to run a configured command, in ${command.cwd}:`);
+			output.print(
+				`The agent wants to run a configured command, in ${shownArgument(command.cwd)}:`,
+			);
 			output.print([command.executable, ...command.args].map(shownArgument).join(' '));
 		} else {
 			output.print(`The agent wants to run "${request.tool}", which is ${request.risk}:`);
-			output.print(JSON.stringify(request.input, null, 2));
+			output.print(withVisibleControls(JSON.stringify(request.input, null, 2)));
 		}
 
 		if (promptEmitter.interactive !== true) {
@@ -49,7 +53,9 @@ export function createTerminalApprover(promptEmitter: IPromptEmitter, output: IO
 
 /** An argument as it would be typed, quoted when it holds anything a reader could misread. */
 function shownArgument(argument: string): string {
-	return /^[\w@%+=:,./-]+$/u.test(argument) ? argument : JSON.stringify(argument);
+	return /^[\w@%+=:,./-]+$/u.test(argument)
+		? argument
+		: withVisibleControls(JSON.stringify(argument));
 }
 
 /**

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { withoutControlSequences, withoutControlSequencesIn } from '../../terminalText.ts';
+import {
+	withVisibleControls,
+	withoutControlSequences,
+	withoutControlSequencesIn,
+} from '../../terminalText.ts';
 
 const esc = '\u001b';
 const bel = '\u0007';
@@ -42,6 +46,34 @@ describe('withoutControlSequences', () => {
 				keepStyles: true,
 			}),
 		).toBe(`${esc}[1mbold${esc}[22m up`);
+	});
+});
+
+describe('withVisibleControls', () => {
+	it.each([
+		['a variation selector', '\ufe0f', '\\ufe0f'],
+		['a supplementary variation selector', '\u{e0100}', '\\u{e0100}'],
+		['a combining grapheme joiner', '\u034f', '\\u034f'],
+		['a zero-width space', '\u200b', '\\u200b'],
+		['a right-to-left override', '\u202e', '\\u202e'],
+		['a filler letter', '\u3164', '\\u3164'],
+		['a mark drawn over the character before it', '\u0338', '\\u0338'],
+		['a mark around the character before it', '\u0489', '\\u0489'],
+		['a separate accent', '\u0301', '\\u0301'],
+		['a blank braille pattern', '\u2800', '\\u2800'],
+		['a space that is not the usual one', '\u00a0', '\\u00a0'],
+		['a line separator', '\u2028', '\\u2028'],
+		['a tab', '\t', '\\u0009'],
+		['a private use character', '\ue000', '\\ue000'],
+		['a one-character OSC', '\u009d', '\\u009d'],
+	])('writes %s as its code', (_case, character, code) => {
+		expect(withVisibleControls(`a${character}b`)).toBe(`a${code}b`);
+	});
+
+	it('keeps visible text, usual spaces and line feeds as they are', () => {
+		const text = 'one two\nñ · 日本語 हिन्दी ที่ 🚀 "$HOME"';
+
+		expect(withVisibleControls(text)).toBe(text);
 	});
 });
 

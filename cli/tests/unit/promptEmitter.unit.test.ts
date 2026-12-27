@@ -10,6 +10,17 @@ function emitter() {
 	return { input, prompts: new PromptEmitter({ input, output: new PassThrough() }) };
 }
 
+/** A person at a terminal of 20 columns, with everything the terminal was sent. */
+function terminal({ stdin = true, stdout = true } = {}) {
+	const input = Object.assign(new PassThrough(), { isTTY: stdin, setRawMode: () => undefined });
+	const output = Object.assign(new PassThrough(), { isTTY: stdout, columns: 20 });
+	let sent = '';
+	output.on('data', (chunk: Buffer) => (sent += chunk.toString()));
+	return { input, output, prompts: new PromptEmitter({ input, output }), sent: () => sent };
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
 describe('PromptEmitter', () => {
 	it('answers a question with the line typed', async () => {
 		const { input, prompts } = emitter();
@@ -32,29 +43,77 @@ describe('PromptEmitter', () => {
 		await expect(prompts.emit('> ', signal)).rejects.toSatisfy(isAbortError);
 	});
 
-	it('says whether a person answers at a terminal', () => {
-		const piped = emitter().prompts;
-		const terminal = new PromptEmitter({
-			input: Object.assign(new PassThrough(), { isTTY: true }),
-			output: new PassThrough(),
-		});
+	it('takes a person to be at a terminal only when both the input and the output are one', () => {
+		const sessions = [
+			terminal(),
+			terminal({ stdout: false }),
+			terminal({ stdin: false }),
+			terminal({ stdin: false, stdout: false }),
+		];
 
-		expect([piped.interactive, terminal.interactive]).toEqual([false, true]);
-		piped.close();
-		terminal.close();
+		expect(sessions.map(({ prompts }) => prompts.interactive)).toEqual([true, false, false, false]);
+		for (const { prompts } of sessions) prompts.close();
 	});
 
-	it('drops what a terminal typed while no question was asked', async () => {
-		const input = Object.assign(new PassThrough(), { isTTY: true });
-		const prompts = new PromptEmitter({ input, output: new PassThrough() });
-		input.write('y\n');
-		await new Promise(resolve => setImmediate(resolve));
+	it.each([
+		['a terminal', true],
+		['redirected', false],
+	])(
+		'drops what was typed while no question was asked, with the output %s',
+		async (_case, stdout) => {
+			const { input, prompts } = terminal({ stdout });
+			input.write('y\r');
+			await settled();
+
+			const answer = prompts.emit('Allow it? ', signal);
+			input.write('n\r');
+
+			await expect(answer).resolves.toBe('n');
+			prompts.close();
+		},
+	);
+
+	it('drops what a terminal typed without Enter before a question, wherever the cursor is', async () => {
+		const { input, prompts } = terminal();
+		const left = '\u001b[D';
+		input.write(`yes${left}${left}`);
+		await settled();
 
 		const answer = prompts.emit('Allow it? ', signal);
-		input.write('n\n');
+		input.write('n\r');
 
 		await expect(answer).resolves.toBe('n');
 		prompts.close();
+	});
+
+	it('leaves on screen what was printed after a typed line of several rows', async () => {
+		const { input, output, prompts, sent } = terminal();
+		// Readline only learns that the line takes several rows when it draws it again, as on Backspace.
+		input.write(`${'typed ahead '.repeat(5)}\u007f`);
+		await settled();
+
+		const before = sent().length;
+		output.write('The call to approve\n');
+		const answer = prompts.emit('Allow it? ', signal);
+		input.write('n\r');
+
+		await expect(answer).resolves.toBe('n');
+		// Moving the cursor up is what would clear the call.
+		// eslint-disable-next-line no-control-regex -- matching a control sequence is the point
+		expect(sent().slice(before)).not.toMatch(/\u001b\[\d*A/u);
+		prompts.close();
+	});
+
+	it('keeps a piped line that has not ended yet when the output is a terminal', async () => {
+		const { input, prompts } = terminal({ stdin: false });
+		const first = prompts.emit('> ', signal);
+		input.write('one\ntw');
+		await expect(first).resolves.toBe('one');
+
+		const second = prompts.emit('> ', signal);
+		input.end('o');
+
+		await expect(second).resolves.toBe('two');
 	});
 
 	it('withdraws a question when its signal aborts, and keeps answering later ones', async () => {

@@ -3207,6 +3207,8 @@ tags: #mikode-harness #tools #processes
 
 tags: #mikode-harness #cli #security
 
+partially superseded by: "An approval shows a hidden character as its code" (below) — what the CLI prints is still cleaned, except the call shown for approval.
+
 **Decision:** `Output.print` and `printError` remove every terminal control sequence before writing: CSI, OSC and the other string commands up to their BEL or ST, other escapes, and every remaining C0 and C1 control character but the line feed and the tab. A carriage return is dropped, so a line cannot overwrite what was printed before it on the same line. `printError` writes what `console.error` showed, the message, the cause and the stack, without colors. The CLI's progress keeps its own colors: `ProgressEventFormatter` cleans every string of an event before it styles it, and prints through `Output.printStyled`, which keeps only color and weight sequences. The cleaning is `withoutControlSequences` in `cli/terminalText.ts`.
 
 **Context:** #175, its sixth finding: text a prompt injection made the model print could hide or rewrite what the terminal shows, such as the lines before an approval question. The CLI's only own sequences are the styles `styleText` writes in `ProgressEventFormatter`; the spinner writes to stdout directly and is unchanged.
@@ -4040,3 +4042,25 @@ outside, through a link or not, was refused, with `autoApprove` too.
   follows no link while it searches, checked with its permissions bypassed too.
 - When Claude Code keeps a large result in a file of its own, outside of the folder, the agent
   cannot read it back, and has to narrow its search.
+
+## An approval shows a hidden character as its code
+
+tags: #mikode-harness #cli #security
+
+**Decision:** the call an approval question shows is printed with each character that leaves nothing to
+see, or changes how the ones around it look, written as its code, such as `\u202e`: controls, invisible
+characters, spaces other than the usual one, and the marks drawn over other characters. Everything else
+the CLI prints still has its control sequences removed. The function is `withVisibleControls` in
+`cli/terminalText.ts`.
+
+**Context:** removing a sequence is right for text that is read, but the user of an approval decides on
+what will run. An unfinished sequence removed to the end of the text took the rest of the call with it,
+and an invisible character said nothing of itself. The entry on control sequences had rejected showing
+them for its noise, which does not weigh here: a usual call has none.
+
+**Consequences:**
+
+- A separate accent, as macOS writes in some file names, shows as a code. The letter that has its accent
+  in one character does not.
+- The marks that belong to one script, such as the vowels of Hindi, stay, or its text could not be read.
+- Letters of two scripts that look the same are still not told apart.

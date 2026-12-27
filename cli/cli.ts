@@ -12,7 +12,6 @@ import {
 import { ConversationLoop } from './conversationLoop.ts';
 import { ProgressEventFormatter } from './progressEventFormatter.ts';
 import { appendFileSync } from 'node:fs';
-import { clearLine, cursorTo } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { Output } from './adapters/output.ts';
 import { PromptEmitter } from './adapters/promptEmitter.ts';
@@ -20,39 +19,12 @@ import { approvalKey, createTerminalApprover } from './terminalApprover.ts';
 import { createTerminalAsker } from './terminalAsker.ts';
 import { loadUserConfig, userConfigPath } from './userConfig.ts';
 import { HistoryCommands } from './historyCommands.ts';
-import { formatSpinnerLine } from './spinner.ts';
+import { Spinner } from './spinner.ts';
 import { DebugRecorder } from './debugRecorder.ts';
 import { createPromptQueue } from './promptQueue.ts';
 import { startupNotice } from './startupNotice.ts';
 
-const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-let spinnerFrame = 0;
-let spinnerInterval: NodeJS.Timeout | undefined;
-let spinnerDescription: string | undefined;
-
-function startSpinner(description?: string): void {
-	spinnerDescription = description;
-	spinnerInterval ??= setInterval(() => {
-		cursorTo(process.stdout, 0);
-		clearLine(process.stdout, 0);
-		process.stdout.write(
-			formatSpinnerLine(
-				spinnerFrames[spinnerFrame % spinnerFrames.length] ?? '',
-				spinnerDescription,
-				process.stdout.columns,
-			),
-		);
-		spinnerFrame++;
-	}, 80);
-}
-
-function stopSpinner(): void {
-	clearInterval(spinnerInterval);
-	spinnerInterval = undefined;
-	spinnerDescription = undefined;
-	cursorTo(process.stdout, 0);
-	clearLine(process.stdout, 0);
-}
+const spinner = new Spinner();
 // The Agent SDK engines ask no one here, so they run with their permission bypass. The model
 // API agents ask the terminal before a destructive call, as the harness does by default.
 const autoApprove = true;
@@ -131,18 +103,21 @@ const askInTerminal = createTerminalApprover(promptEmitter, output);
 const questionsInTerminal = createTerminalAsker(promptEmitter, output);
 const queued = createPromptQueue();
 // While the user answers, what agents still working narrate waits, so neither its lines nor the
-// spinner overwrite the question; it is printed once the answer is given.
+// spinner overwrite the question; it is printed once the answer is given. What was typed before the
+// question is dropped before anything about it is printed.
 let asking = false;
 const held: string[] = [];
 async function whileAsking<Answer>(answer: () => Promise<Answer>): Promise<Answer> {
-	stopSpinner();
+	spinner.stopSpinner();
+	promptEmitter.dropTyped();
 	asking = true;
 	try {
 		return await answer();
 	} finally {
 		asking = false;
 		for (const message of held.splice(0)) output.printStyled(message);
-		startSpinner(progressFormatter.spinnerDescription());
+		// Cancelled while it was asked, the turn is over and nothing would stop the spinner.
+		if (turnActive) spinner.startSpinner(progressFormatter.spinnerDescription());
 	}
 }
 const ask = queued((questions: UserQuestion[], signal: AbortSignal) =>
@@ -161,13 +136,13 @@ const loop = new ConversationLoop(
 		if (item.type === 'turnStarted') {
 			turnActive = true;
 			progressFormatter.reset();
-			startSpinner();
+			spinner.startSpinner();
 			return;
 		}
 		if (item.type === 'turnEnded') {
 			turnActive = false;
 			progressFormatter.reset();
-			stopSpinner();
+			spinner.stopSpinner();
 			return;
 		}
 
@@ -195,15 +170,15 @@ const loop = new ConversationLoop(
 		}
 		if (item.type === 'tool' && item.status === 'in_progress') {
 			// Starts are state for the spinner, never a completed terminal line.
-			startSpinner(progressFormatter.spinnerDescription());
+			spinner.startSpinner(progressFormatter.spinnerDescription());
 			return;
 		}
 
-		stopSpinner();
+		spinner.stopSpinner();
 		if (message) {
 			output.printStyled(message);
 		}
-		startSpinner(progressFormatter.spinnerDescription());
+		spinner.startSpinner(progressFormatter.spinnerDescription());
 	},
 	promptEmitter,
 	output,
@@ -234,7 +209,7 @@ function onCancel(): void {
 
 promptEmitter.onInterrupt(onCancel);
 
-await loop.start();
+if ((await loop.start()) === 'failed') process.exitCode = 1;
 loop.close();
 
 /** The event a subagent narrated, inside however many `subagent` events carry it. */

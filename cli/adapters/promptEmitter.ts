@@ -1,6 +1,5 @@
 import type { IPromptEmitter } from '../promptEmitter.ts';
 import * as readline from 'node:readline';
-import { stdin, stdout } from 'node:process';
 
 /**
  * The end of the input, such as Ctrl+D or the end of piped input, read as the user stopping:
@@ -27,7 +26,7 @@ export class PromptEmitter implements IPromptEmitter {
 	private closed = false;
 	/**
 	 * Piped lines that arrived while no question was asked, answered in order by the next ones.
-	 * A terminal's are dropped instead, as before: a "y" typed during a run must never answer
+	 * A terminal's are dropped instead, with or without Enter: a "y" typed during a run must never answer
 	 * the approval of a destructive call asked after it. Piped input never answers an approval
 	 * at all: the approver denies when nobody is at a terminal.
 	 */
@@ -36,16 +35,19 @@ export class PromptEmitter implements IPromptEmitter {
 	private waiting: Waiting | undefined;
 
 	constructor({
-		input = stdin,
-		output = stdout,
+		input = process.stdin,
+		output = process.stdout,
 	}: { input?: NodeJS.ReadableStream; output?: NodeJS.WritableStream } = {}) {
 		this.rl = readline.createInterface({ input, output });
-		this.interactive = (input as { isTTY?: boolean }).isTTY === true;
+		// Readline edits the line only when the output is a terminal too. Without that, what was typed
+		// before a question cannot be dropped, so nothing typed may answer an approval.
+		const typed = (input as { isTTY?: boolean }).isTTY === true;
+		this.interactive = typed && this.rl.terminal;
 		this.rl.on('line', line => {
 			const waiting = this.waiting;
 			this.waiting = undefined;
 			if (waiting) waiting.resolve(line);
-			else if (!this.interactive) this.lines.push(line);
+			else if (!typed) this.lines.push(line);
 		});
 		this.rl.on('close', () => {
 			this.closed = true;
@@ -67,7 +69,7 @@ export class PromptEmitter implements IPromptEmitter {
 				if (this.waiting !== waiting) return;
 				this.waiting = undefined;
 				// The question is withdrawn: what was typed so far at a terminal is not an answer.
-				if (this.rl.terminal) this.rl.write(null, { ctrl: true, name: 'u' });
+				this.dropTyped();
 				reject(abortReason(signal));
 			};
 			const waiting: Waiting = {
@@ -80,11 +82,25 @@ export class PromptEmitter implements IPromptEmitter {
 					reject(error);
 				},
 			};
+			// Typed before the question was shown, so it is no part of its answer.
+			this.dropTyped();
 			this.waiting = waiting;
 			signal.addEventListener('abort', onAbort, { once: true });
 			this.rl.setPrompt(prompt);
-			this.rl.prompt();
+			// Keeps the cursor after a piped line that has not ended yet.
+			this.rl.prompt(true);
 		});
+	}
+
+	/**
+	 * Drops the line being typed at a terminal while no question is asked. Call it before printing
+	 * what a question is about. The line is ended with Enter, which nobody waits for, because
+	 * erasing it makes readline clear the rows below, where something may have been printed since.
+	 * The dropped line stays in the history, one arrow up.
+	 */
+	dropTyped(): void {
+		if (!this.interactive || this.closed || this.rl.line === '') return;
+		this.rl.write(null, { name: 'return' });
 	}
 
 	// Registering a 'SIGINT' listener on the readline instance keeps Node from closing it on
