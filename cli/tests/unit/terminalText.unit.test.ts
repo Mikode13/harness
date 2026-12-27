@@ -57,6 +57,9 @@ describe('withVisibleControls', () => {
 		['a zero-width space', '\u200b', '\\u200b'],
 		['a right-to-left override', '\u202e', '\\u202e'],
 		['a filler letter', '\u3164', '\\u3164'],
+		['a mark drawn over the character before it', '\u0338', '\\u0338'],
+		['a mark around the character before it', '\u0489', '\\u0489'],
+		['a separate accent', '\u0301', '\\u0301'],
 		['a blank braille pattern', '\u2800', '\\u2800'],
 		['a space that is not the usual one', '\u00a0', '\\u00a0'],
 		['a line separator', '\u2028', '\\u2028'],
@@ -68,7 +71,7 @@ describe('withVisibleControls', () => {
 	});
 
 	it('keeps visible text, usual spaces and line feeds as they are', () => {
-		const text = 'one two\nñ · 日本語 🚀 "$HOME"';
+		const text = 'one two\nñ · 日本語 हिन्दी ที่ 🚀 "$HOME"';
 
 		expect(withVisibleControls(text)).toBe(text);
 	});

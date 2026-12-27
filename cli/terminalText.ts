@@ -42,9 +42,12 @@ function clean(text: string): string {
 
 // Every character that leaves nothing to see, or changes how the ones around it look, by what Unicode
 // says of it rather than by a list that would miss some: controls, formats, private and unassigned
-// ones, spaces, those ignorable by default, and the blank braille pattern. The usual space and the line
-// feed stay, since they show as what they are.
-const hiddenCharacter = /(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// ones, spaces, those ignorable by default, the blank braille pattern, and the marks drawn over or
+// around the character before them, such as the stroke that makes `=` read as `≠`. The usual space and
+// the line feed stay, since they show as what they are, and so do the marks that belong to one script,
+// such as the vowels of Hindi, without which its text cannot be read.
+const hiddenCharacter =
+	/(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\p{Me}\u2800]|(?=\p{M})\p{Script=Inherited}/gu;
 
 /**
  * `text` with each character a terminal would act on or not show written as its code, such as

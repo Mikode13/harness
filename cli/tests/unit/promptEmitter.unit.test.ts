@@ -55,17 +55,23 @@ describe('PromptEmitter', () => {
 		for (const { prompts } of sessions) prompts.close();
 	});
 
-	it('drops what a terminal typed while no question was asked', async () => {
-		const { input, prompts } = terminal();
-		input.write('y\r');
-		await settled();
+	it.each([
+		['a terminal', true],
+		['redirected', false],
+	])(
+		'drops what was typed while no question was asked, with the output %s',
+		async (_case, stdout) => {
+			const { input, prompts } = terminal({ stdout });
+			input.write('y\r');
+			await settled();
 
-		const answer = prompts.emit('Allow it? ', signal);
-		input.write('n\r');
+			const answer = prompts.emit('Allow it? ', signal);
+			input.write('n\r');
 
-		await expect(answer).resolves.toBe('n');
-		prompts.close();
-	});
+			await expect(answer).resolves.toBe('n');
+			prompts.close();
+		},
+	);
 
 	it('drops what a terminal typed without Enter before a question, wherever the cursor is', async () => {
 		const { input, prompts } = terminal();

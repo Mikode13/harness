@@ -41,12 +41,13 @@ export class PromptEmitter implements IPromptEmitter {
 		this.rl = readline.createInterface({ input, output });
 		// Readline edits the line only when the output is a terminal too. Without that, what was typed
 		// before a question cannot be dropped, so nothing typed may answer an approval.
-		this.interactive = (input as { isTTY?: boolean }).isTTY === true && this.rl.terminal;
+		const typed = (input as { isTTY?: boolean }).isTTY === true;
+		this.interactive = typed && this.rl.terminal;
 		this.rl.on('line', line => {
 			const waiting = this.waiting;
 			this.waiting = undefined;
 			if (waiting) waiting.resolve(line);
-			else if (!this.interactive) this.lines.push(line);
+			else if (!typed) this.lines.push(line);
 		});
 		this.rl.on('close', () => {
 			this.closed = true;

@@ -1632,7 +1632,8 @@ The agents work on the repository root, which is the directory the script runs i
 [Authentication](#authentication)).
 
 Type your prompt at `>`. Press Ctrl+C while idle at the prompt to exit; pressing
-it while an agent is running cancels only that turn and returns to the prompt.
+it while an agent is running cancels only that turn and returns to the prompt. A failure that no
+later turn can recover from ends the CLI with exit code `1`.
 
 A line that starts with `/` is a command for the CLI, not a prompt. Four commands
 move through the [history of what the agents wrote](#going-back-through-what-an-agent-wrote),
@@ -1657,8 +1658,8 @@ record.
 
 The CLI asks in the terminal before a destructive tool call runs: yes, always for
 that tool until the CLI exits, or no with an optional reason for the model. With
-piped input nobody can answer, so such a call is denied: a line written for a later
-question never approves one. Piped lines answer the prompt and the history commands in
+piped input, or with the output redirected, as in `| tee session.log`, nobody can answer, so such a
+call is denied: a line written for a later question never approves one. Piped lines answer the prompt and the history commands in
 order. With `--llm`, the executor asks before a destructive change, such as one that would
 make `.gitignore` hide less. With `--llm`, any role can also ask you a question: the CLI
 numbers its options, and you answer with a number, several separated by commas where it
