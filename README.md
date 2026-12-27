@@ -202,7 +202,25 @@ try {
 `autoApprove` says: Claude Code is offered only `Read`, `Glob` and `Grep`, and Codex runs in its
 read-only sandbox, where a command may still run but cannot write. Neither is held to the
 project's folder or kept from its secrets the way a workspace holds a model API agent: what
-each may read is its SDK's own policy.
+each may read is its SDK's own policy, and the folder's own configuration, such as its hooks and
+MCP servers, applies.
+
+For a folder someone else wrote, such as a pull request's checkout, `readOnly: { root }` holds a
+Claude agent to it:
+
+```ts
+const reviewer = createAgent('anthropic', { readOnly: { root: '/work/checkout' } });
+```
+
+The agent works in that folder and is refused anything whose real path, every link resolved, is
+outside of it. No settings, hooks, MCP servers, skills, `CLAUDE.md` or memory apply, the folder's or the
+user's. Everything in the folder can be read, `.git` included, so leave no credentials there. A
+root that is not a folder is refused, and so is one for `openai`, whose sandbox lets a command read
+anywhere.
+
+A Claude agent narrates each `Read`, `Glob` and `Grep` as a `tool` event once it ends, and a
+completed `Read` has the path of its `file`. When Claude Code compacts the context by itself, that
+is a `compaction` event.
 
 `ProgressEvent` is the public seam for live activity; rendering it is the
 consumer's decision, not the harness's. `cli/progressEventFormatter.ts` is one
@@ -1663,8 +1681,8 @@ call is denied: a line written for a later question never approves one. Piped li
 order. With `--llm`, the executor asks before a destructive change, such as one that would
 make `.gitignore` hide less. With `--llm`, any role can also ask you a question: the CLI
 numbers its options, and you answer with a number, several separated by commas where it
-allows more than one, or in your own words. With piped input nobody answers, and the model
-is told to decide and say what it assumed.
+allows more than one, or in your own words. With piped input or the output redirected nobody
+answers, and the model is told to decide and say what it assumed.
 
 With `--llm`, the agents can also [run commands](#running-the-projects-commands) you configure
 for the repository, in `~/.config/mikode-harness/config.json` (or under `$XDG_CONFIG_HOME`). The

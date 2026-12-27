@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -213,9 +215,9 @@ describe('ClaudeAgent', () => {
 				assistant([
 					{ data: 'hidden', type: 'redacted_thinking' },
 					{ text: 'visible progress', type: 'text' },
-					toolUse('read', 'Read', { file_path: '/tmp/example.ts' }),
+					toolUse('task', 'Task', { prompt: 'look around' }),
 				]),
-				toolResult('read'),
+				toolResult('task'),
 				result('visible progress'),
 			]),
 		);
@@ -231,6 +233,81 @@ describe('ClaudeAgent', () => {
 		expect(callback).toHaveBeenCalledWith({ type: 'agentMessage', message: 'visible progress' });
 		expect(response.response).toBe('visible progress');
 		expect(logger.warn).not.toHaveBeenCalled();
+	});
+
+	it('narrates what it read, listed and searched, and which file a completed read read', async () => {
+		vi.mocked(query).mockReturnValue(
+			stream([
+				assistant([
+					toolUse('read', 'Read', { file_path: '/repo/src/a.ts', offset: 10 }),
+					toolUse('home', 'Read', { file_path: '~/notes.md' }),
+					toolUse('refused', 'Read', { file_path: '/etc/passwd' }),
+					toolUse('list', 'Glob', { pattern: '**/*.ts' }),
+					toolUse('search', 'Grep', { pattern: 'retry', path: 'src' }),
+				]),
+				toolResult('read'),
+				toolResult('home'),
+				toolResult('refused', undefined, true),
+				toolResult('list'),
+				toolResult('search'),
+				result(),
+			]),
+		);
+		const events: ProgressEvent[] = [];
+
+		await new ClaudeAgent({ model: 'sonnet', logger: createLogger() }).run('prompt', {
+			signal: new AbortController().signal,
+			onProgress: event => events.push(event),
+		});
+
+		expect(events).toEqual([
+			{
+				type: 'tool',
+				id: 'read',
+				name: 'Read',
+				summary: '/repo/src/a.ts',
+				status: 'completed',
+				file: '/repo/src/a.ts',
+			},
+			{
+				type: 'tool',
+				id: 'home',
+				name: 'Read',
+				summary: '~/notes.md',
+				status: 'completed',
+				file: join(homedir(), 'notes.md'),
+			},
+			{ type: 'tool', id: 'refused', name: 'Read', summary: '/etc/passwd', status: 'error' },
+			{ type: 'tool', id: 'list', name: 'Glob', summary: '**/*.ts', status: 'completed' },
+			{ type: 'tool', id: 'search', name: 'Grep', summary: 'retry in src', status: 'completed' },
+		]);
+	});
+
+	it('narrates a compaction with the size of the context it compacted', async () => {
+		vi.mocked(query).mockReturnValue(
+			stream([
+				{
+					type: 'system',
+					subtype: 'compact_boundary',
+					compact_metadata: { trigger: 'auto', pre_tokens: 160000 },
+					session_id: sessionId,
+				},
+				result(),
+			]),
+		);
+		const callback = vi.fn();
+
+		await new ClaudeAgent({ model: 'sonnet', logger: createLogger() }).run('prompt', {
+			signal: new AbortController().signal,
+			onProgress: callback,
+		});
+
+		expect(callback).toHaveBeenCalledWith({
+			type: 'compaction',
+			by: 'provider',
+			reason: 'threshold',
+			contextTokens: 160000,
+		});
 	});
 
 	describe('warnings for what the SDK sends but the adapter does not understand', () => {
