@@ -116,6 +116,32 @@ describe('PromptEmitter', () => {
 		await expect(second).resolves.toBe('two');
 	});
 
+	it.each([
+		['redirected', { stdout: false }, 1],
+		['at the terminal, where readline reports the key', {}, 0],
+		['at the terminal and the input piped', { stdin: false }, 0],
+	])('takes the signal of Ctrl+C with the output %s: %#', (_case, ends, listeners) => {
+		const { prompts } = terminal(ends);
+		const before = process.listenerCount('SIGINT');
+		const pressed = () => undefined;
+
+		prompts.onInterrupt(pressed);
+		expect(process.listenerCount('SIGINT') - before).toBe(listeners);
+
+		prompts.close();
+		expect(process.listeners('SIGINT')).not.toContain(pressed);
+	});
+
+	it('leaves no piped line to answer a later question once closed', async () => {
+		const { input, prompts } = emitter();
+		input.write('one\ntwo\n');
+		await settled();
+
+		prompts.close();
+
+		await expect(prompts.emit('> ', signal)).rejects.toSatisfy(isAbortError);
+	});
+
 	it('withdraws a question when its signal aborts, and keeps answering later ones', async () => {
 		const { input, prompts } = emitter();
 		const controller = new AbortController();

@@ -1649,8 +1649,9 @@ The agents work on the repository root, which is the directory the script runs i
 `createLLMOrchestrator`, and needs the API keys in the environment (see
 [Authentication](#authentication)).
 
-Type your prompt at `>`. Press Ctrl+C while idle at the prompt to exit; pressing
-it while an agent is running cancels only that turn and returns to the prompt. A failure that no
+Type your prompt at `>`. Press Ctrl+C twice while idle at the prompt to exit; pressing
+it while an agent is running cancels only that turn and returns to the prompt. Ctrl+C also ends a
+`tee` that reads the output, and the CLI closes with it: use `tee -i` to cancel only the turn. A failure that no
 later turn can recover from ends the CLI with exit code `1`.
 
 A line that starts with `/` is a command for the CLI, not a prompt. Four commands

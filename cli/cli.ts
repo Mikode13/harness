@@ -209,6 +209,14 @@ function onCancel(): void {
 
 promptEmitter.onInterrupt(onCancel);
 
+// Whoever read the output is gone, such as a `tee` that the same Ctrl+C ended: nobody would see
+// another prompt, so the session closes. Kept after it ends, since its last line can fail too.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+	if (error.code !== 'EPIPE') throw error;
+	loop.cancel();
+	promptEmitter.close();
+});
+
 if ((await loop.start()) === 'failed') process.exitCode = 1;
 loop.close();
 

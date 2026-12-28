@@ -32,6 +32,8 @@ export class PromptEmitter implements IPromptEmitter {
 	 */
 	private readonly lines: string[] = [];
 	readonly interactive: boolean;
+	/** Whether a person types the input, wherever the output goes. */
+	private readonly typed: boolean;
 	private waiting: Waiting | undefined;
 
 	constructor({
@@ -41,13 +43,13 @@ export class PromptEmitter implements IPromptEmitter {
 		this.rl = readline.createInterface({ input, output });
 		// Readline edits the line only when the output is a terminal too. Without that, what was typed
 		// before a question cannot be dropped, so nothing typed may answer an approval.
-		const typed = (input as { isTTY?: boolean }).isTTY === true;
-		this.interactive = typed && this.rl.terminal;
+		this.typed = (input as { isTTY?: boolean }).isTTY === true;
+		this.interactive = this.typed && this.rl.terminal;
 		this.rl.on('line', line => {
 			const waiting = this.waiting;
 			this.waiting = undefined;
 			if (waiting) waiting.resolve(line);
-			else if (!typed) this.lines.push(line);
+			else if (!this.typed) this.lines.push(line);
 		});
 		this.rl.on('close', () => {
 			this.closed = true;
@@ -103,16 +105,27 @@ export class PromptEmitter implements IPromptEmitter {
 		this.rl.write(null, { name: 'return' });
 	}
 
-	// Registering a 'SIGINT' listener on the readline instance keeps Node from closing it on
-	// Ctrl+C, so the caller's AbortController decides what happens.
+	/**
+	 * Calls `listener` on Ctrl+C, in place of ending the process. Readline reports the key only when it
+	 * edits the line. With the output redirected, the terminal sends the process a signal instead, so
+	 * each press arrives once. Piped input keeps Node's default: a Ctrl+C there ends everything, rather
+	 * than going on with the next line.
+	 */
 	onInterrupt(listener: () => void): () => void {
 		this.rl.on('SIGINT', listener);
-		return () => {
+		if (this.typed && !this.rl.terminal) process.on('SIGINT', listener);
+		const stop = () => {
 			this.rl.off('SIGINT', listener);
+			process.off('SIGINT', listener);
 		};
+		// Without a session to interrupt, Ctrl+C ends the process again.
+		this.rl.on('close', stop);
+		return stop;
 	}
 
+	/** Ends the session: unlike the end of the input, it leaves no line to answer a later question. */
 	close(): void {
+		this.lines.length = 0;
 		this.rl.close();
 	}
 }
